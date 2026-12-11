@@ -23,6 +23,7 @@
     "eval:ai-planner": "node --import ./scripts/db/load-env.mjs --import tsx scripts/eval-ai-planner.ts",
     "db:migrate": "node scripts/db/migrate.mjs",
     "jobs:documents": "node service/document-job-worker/src/worker.mjs",
+    "jobs:codebase": "node --import ./scripts/db/load-env.mjs --import tsx service/codebase-scan-worker/src/worker.ts",
     "jobs:worker": "npm run jobs:documents",
     "extension-training:build": "node scripts/build-extension.mjs",
     "web-ingestor:build": "node scripts/build-web-ingestor.mjs",

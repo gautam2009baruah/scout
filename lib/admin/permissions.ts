@@ -20,7 +20,8 @@ export const MODULE_KEYS = {
   searchAnalytics: 14,
   chatbotSettings: 15,
   databaseSchemaManager: 16,
-  pendingAiPlans: 17
+  pendingAiPlans: 17,
+  codebaseScanner: 18
 } as const;
 
 export type AdminModuleKey = number;

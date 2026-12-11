@@ -51,11 +51,13 @@ class LocalBGEProvider implements EmbeddingProvider {
   model: string;
   dimensions: number;
   private endpoint: string;
+  private strict: boolean;
 
-  constructor(config: AIProviderConfig) {
+  constructor(config: AIProviderConfig, strict = false) {
     this.model = config.embedding_model || "nomic-embed-text";
     this.dimensions = Number(config.embedding_dimension || 768);
     this.endpoint = config.embedding_endpoint;
+    this.strict = strict;
 
     if (!this.endpoint) {
       throw new Error("EMBEDDING_ENDPOINT is required when EMBEDDING_PROVIDER=local_bge.");
@@ -68,6 +70,9 @@ class LocalBGEProvider implements EmbeddingProvider {
   }
 
   async embed_batch(texts: string[]) {
+    if (this.strict) {
+      return this.requestEmbeddings(this.model, texts);
+    }
     try {
       return await this.requestEmbeddings(this.model, texts);
     } catch {
@@ -274,7 +279,7 @@ class CustomEmbeddingProvider implements EmbeddingProvider {
   }
 }
 
-export async function getEmbeddingProvider(companyId?: string, targetAppId?: string, environmentId?: string): Promise<EmbeddingProvider> {
+export async function getEmbeddingProvider(companyId?: string, targetAppId?: string, environmentId?: string, options?: { strict?: boolean }): Promise<EmbeddingProvider> {
   const config = await getAIProviderConfig(companyId, targetAppId, environmentId);
 
   if (!config.embedding_provider) {
@@ -282,7 +287,7 @@ export async function getEmbeddingProvider(companyId?: string, targetAppId?: str
   }
 
   if (config.embedding_provider === "local_bge") {
-    return new LocalBGEProvider(config);
+    return new LocalBGEProvider(config, options?.strict);
   }
 
   if (config.embedding_provider === "openai") {

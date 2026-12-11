@@ -119,6 +119,54 @@ Retrieval behavior highlights:
 - Fallback sequence when retrieval returns no evidence: synonym-expanded retry, keyword-only retry, metadata-filter relaxation, then broader document-category scope.
 - Final evidence set is deduplicated and near-duplicate resistant, returning diverse chunks with citation metadata (document, section, page, and chunk id).
 
+## Codebase Scanner
+
+After running `npm run db:migrate`, grant the Codebase Scanner module to the
+appropriate roles or users. In Administration > Codebase Scanner, select a
+target app and add local folders one at a time. Local folders are uploaded from
+the admin's browser; rescan requires selecting them again. Network folders
+must be accessible to the Scout server and explicitly allowlisted per company
+via `CODEBASE_SCANNER_SHARE_ROOTS`, a JSON object mapping company IDs to
+arrays of absolute paths, for example:
+
+```env
+CODEBASE_SCANNER_SHARE_ROOTS={"company-uuid":["/mnt/code-shares"]}
+```
+
+On Windows, use JSON-escaped backslashes, for example
+`{"company-uuid":["\\\\fileserver\\code"]}`. Replace `company-uuid` with
+the company's actual ID and restart Scout and the scan worker after changing
+this setting. The
+Scout process account needs read access to the share. Symlinks are skipped.
+Do not allowlist broad server directories or overlapping roots between
+companies: scanner users can read supported files inside their company's roots.
+
+Configure an embedding provider and an AI provider in AI Configuration. Source
+text is stored in PostgreSQL and sent to the configured embedding provider;
+retrieved code is sent to the AI provider when answering questions. Use only
+providers authorized to receive the code. Common generated directories,
+hidden files, binary file types and common secret filenames are excluded, but
+these filters cannot guarantee that code contains no secrets. Review the
+selected folders before scanning.
+
+Start `npm run jobs:codebase` as a persistent background process on a machine
+with the same Scout environment configuration and access to the database,
+configured embedding provider, and allowed network shares. Install the
+project's development dependencies as well: the worker uses `tsx` at runtime.
+The page uploads local folders in batches; keep it open until
+the upload is queued. The worker continues scanning after the page is closed.
+If the worker stops, another worker can resume a stale job after 30 minutes;
+an interrupted upload must be cancelled and started again.
+
+Each scan is limited to 50,000 supported files, 512 MB in total, 1 MB per file
+and 250,000 chunks. Local uploads and intermediate chunks are temporarily
+stored in PostgreSQL and removed when the job completes, fails or is
+cancelled. A successful rescan replaces the entire index for that target app,
+including folders not selected this time; a failed scan preserves the previous
+index. Changing the embedding provider or model requires a rescan. The page's
+question feature is a bounded retrieval test, not a complete autonomous
+investigation or an orchestration node.
+
 ## Backend Hook Shape
 
 `onSendMessage` receives the latest user message and the visible message history:

@@ -2,7 +2,7 @@
 
 import { useCallback, useEffect, useRef, useState, type ReactNode } from "react";
 import Link from "next/link";
-import { Activity, BadgeHelp, BarChart3, Bot, Building2, ChevronDown, ChevronRight, CircleHelp, Compass, Database, FolderTree, GitBranch, LayoutDashboard, ListChecks, LoaderCircle, Mail, MapPinned, Menu, PanelLeftClose, PanelLeftOpen, SlidersHorizontal, Sparkles, TableProperties, UsersRound, X } from "lucide-react";
+import { Activity, BadgeHelp, BarChart3, Bot, Building2, ChevronDown, ChevronRight, CircleHelp, Code2, Compass, Database, FolderTree, GitBranch, LayoutDashboard, ListChecks, LoaderCircle, Mail, MapPinned, Menu, PanelLeftClose, PanelLeftOpen, SlidersHorizontal, Sparkles, TableProperties, UsersRound, X } from "lucide-react";
 import type { AdminSession } from "@/lib/admin/auth";
 import { UserMenu } from "./user-menu";
 import { CompanyContextSwitcher } from "./company-context-switcher";
@@ -37,7 +37,8 @@ const MODULE_KEYS = {
   searchAnalytics: 14,
   chatbotSettings: 15,
   databaseSchemaManager: 16,
-  pendingAiPlans: 17
+  pendingAiPlans: 17,
+  codebaseScanner: 18
 } as const;
 
 type AdminShellProps = {
@@ -65,7 +66,8 @@ const moduleIcons = {
   [MODULE_KEYS.searchAnalytics]: BarChart3,
   [MODULE_KEYS.chatbotSettings]: SlidersHorizontal,
   [MODULE_KEYS.databaseSchemaManager]: Database,
-  [MODULE_KEYS.pendingAiPlans]: ListChecks
+  [MODULE_KEYS.pendingAiPlans]: ListChecks,
+  [MODULE_KEYS.codebaseScanner]: Code2
 } as const;
 
 const administrationMenuGroups = [
@@ -89,6 +91,7 @@ const administrationMenuGroups = [
     label: "Platform Operations",
     moduleKeys: [
       MODULE_KEYS.databaseSchemaManager,
+      MODULE_KEYS.codebaseScanner,
       MODULE_KEYS.emailCredentials,
       MODULE_KEYS.triggersMonitoring,
       MODULE_KEYS.searchAnalytics,
