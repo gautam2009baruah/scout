@@ -392,14 +392,19 @@ export function CodebaseScanner({ targetApps }: { targetApps: App[] }) {
             {folders.map((folder) => <li key={folder.name} className="flex items-center justify-between gap-2"><span>{folder.name} ({folder.files.length} supported files)</span><button type="button" className="text-red-700 underline" aria-label={`Remove upload folder ${folder.name}`} disabled={busy} onClick={() => setFolders((current) => current.filter((item) => item !== folder))}>Remove</button></li>)}
           </ul>
         </section>}
-        <p className="mt-2 text-xs text-slate-500">Settings are saved automatically when you scan, rescan or generate an agent configuration. Only the selected method&apos;s folders are scanned. Switching methods does not delete the current index.</p>
-        <p className="mt-4 text-sm text-slate-700">Source code is stored in Scout and sent to the configured embedding provider. Questions may send retrieved code to the configured AI provider. Only scan code you are authorized to process.</p>
-        <p className="mt-2 text-xs text-slate-500">All methods: maximum 50,000 supported files, 512 MB source text, 1 MB per file and 250,000 chunks. Dependencies, generated directories, hidden files and common secret filenames are excluded, but review folders for secrets yourself. Folders must have distinct names. Configure embeddings and AI in AI Configuration.</p>
-        <p className="mt-2 text-sm font-semibold text-amber-800">A successful rescan replaces the entire previous index for this app, even when switching methods. Include every folder you want retained. Failed or cancelled scans preserve the previous index.</p>
-        <button type="button" className="mt-4 rounded-lg bg-blue-700 px-4 py-2 text-sm font-semibold text-white hover:bg-blue-800 disabled:opacity-50" onClick={startScan} disabled={busy || loadingIndex || Boolean(activeJob) || !targetAppId}>
-          {busy ? "Working..." : method === "agent" ? "Generate scan configuration" : index ? "Rescan" : "Scan"}
-        </button>
-        <p className="mt-2 text-xs text-slate-500">All methods require the Scout Codebase Scan worker. Once queued, processing continues after closing this page.</p>
+        <div className="relative mt-4 flex items-center gap-2">
+          <button type="button" className="rounded-lg bg-blue-700 px-4 py-2 text-sm font-semibold text-white hover:bg-blue-800 disabled:opacity-50" onClick={startScan} disabled={busy || loadingIndex || Boolean(activeJob) || !targetAppId}>
+            {busy ? "Working..." : method === "agent" ? "Generate scan configuration" : index ? "Rescan" : "Scan"}
+          </button>
+          <details className="group">
+            <summary aria-label="Scan limits and exclusions" title="Scan limits and exclusions" className="inline-flex cursor-pointer list-none items-center justify-center rounded-lg border border-slate-300 bg-white p-2 text-slate-600 transition hover:bg-slate-50 [&::-webkit-details-marker]:hidden">
+              <HelpCircle className="h-4 w-4" aria-hidden="true" />
+            </summary>
+            <div className="absolute bottom-full left-0 z-50 mb-2 w-[min(30rem,100%)] rounded-xl border border-slate-200 bg-white p-4 text-sm text-slate-700 shadow-2xl">
+              50,000 supported files, 512 MB source text, 1 MB per file and 250,000 chunks. Dependencies, generated directories, hidden files and common secret filenames are excluded, but review folders for secrets yourself.
+            </div>
+          </details>
+        </div>
         {job && <div className="mt-4 rounded-lg border border-slate-200 p-3 text-sm text-slate-700" role="status">
           <p>Scan method: {methods.find((option) => option.id === job.method)?.title || job.method}</p>
           <p>Scan status: <strong>{job.status}</strong> · {job.processedFiles} files processed · {job.chunkCount} chunks indexed</p>
