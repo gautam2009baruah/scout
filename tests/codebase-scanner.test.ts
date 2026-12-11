@@ -1,9 +1,11 @@
 import assert from "node:assert/strict";
 import path from "node:path";
 import test from "node:test";
+import { Pool } from "pg";
+import type { AdminSession } from "../lib/admin/auth";
 import { chunkCode, isEligibleCodeDirectory, isEligibleCodePath } from "../lib/codebase/files";
 import { isWithin, validateVector } from "../lib/codebase/scanner";
-import { parseScanSettings, normalizeScoutUrl } from "../lib/codebase/settings";
+import { getScanSettings, saveScanSettings, parseScanSettings, normalizeScoutUrl } from "../lib/codebase/settings";
 import { parseAgentBatch } from "../lib/codebase/agent-protocol";
 
 test("only supported paths outside hidden, generated and secret locations are indexed", () => {
@@ -58,6 +60,42 @@ test("scanner settings distinguish methods and accept folders for either agent O
   assert.equal(settings.agentFolders.length, 2);
   assert.throws(() => parseScanSettings({ ...settings, method: "unknown" }), /valid scanning method/);
   assert.throws(() => parseScanSettings({ ...settings, agentFolders: ["relative-folder"] }), /absolute/);
+});
+
+test("scan settings derive company scope from the app and reject writes when it is unavailable", async (t) => {
+  const previousPool = globalThis.scoutPgPool;
+  const pool = new Pool();
+  globalThis.scoutPgPool = pool;
+  t.after(async () => {
+    globalThis.scoutPgPool = previousPool;
+    await pool.end();
+  });
+  const session: AdminSession = {
+    user: {
+      id: "user", tenantId: "company", name: "Test", email: "", roleId: "admin",
+      isAdminRole: true, isActive: true, mustChangePassword: false,
+    },
+    tenant: { tenantId: "company", slug: "company", name: "Company" },
+    modules: [], availableCompanies: [], expiresAt: new Date(),
+  };
+  const settings = { method: "upload" as const, directFolders: [], agentFolders: [], scoutUrl: "" };
+  let available = true;
+  t.mock.method(pool, "query", async (sql: string, values: unknown[]) => {
+    assert.match(sql, /company_target_applications app/);
+    assert.match(sql, /app\.company_id = \$1/);
+    assert.deepEqual(values.slice(0, 2), ["company", "app"]);
+    if (sql.startsWith("SELECT")) {
+      assert.match(sql, /app\.id = s\.target_app_id/);
+      return { rows: available ? [settings] : [], rowCount: available ? 1 : 0 };
+    }
+    assert.match(sql, /INSERT INTO codebase_scan_settings \(target_app_id,/);
+    assert.match(sql, /ON CONFLICT \(target_app_id\)/);
+    return { rows: [], rowCount: available ? 1 : 0 };
+  });
+  assert.deepEqual(await getScanSettings("company", "app"), settings);
+  await saveScanSettings(session, "app", settings);
+  available = false;
+  await assert.rejects(saveScanSettings(session, "app", settings), /target application is unavailable/);
 });
 
 test("agent destination rejects insecure remote URLs and credential-bearing URLs", () => {

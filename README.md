@@ -143,6 +143,19 @@ save settings; generating an agent configuration also saves its settings:
   Supported source files are uploaded in batches. Reselect them for each rescan. Keep the page
   open until upload finishes.
 
+After a successful scan, **Scanned codebases** lists every folder in the target
+app's saved index with its indexed file count, chunk count and last-scanned time.
+Per-folder file counts include files with searchable chunks, excluding empty or
+whitespace-only files. The list persists across page reloads and remains unchanged
+if a replacement scan fails or is cancelled.
+
+Codebase indexes, chunks, scan jobs and scan settings are scoped by
+`target_app_id`; company ownership is resolved through
+`company_target_applications`. Migration `085_codebase_target_app_scope.sql`
+removes the redundant company columns from existing installations without
+discarding scan data. Stop the web app and codebase worker, run migrations,
+then restart both with the updated code.
+
 Direct folders must be accessible to Scout and explicitly allowlisted per
 company via `CODEBASE_SCANNER_SHARE_ROOTS`, a JSON object mapping company IDs
 to arrays of absolute paths, for example:

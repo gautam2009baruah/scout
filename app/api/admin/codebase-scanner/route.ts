@@ -27,16 +27,32 @@ export async function GET(request: Request) {
     await assertAppAccess(auth.session, targetAppId);
     const [indexes, jobs, settings, agentDownloads] = await Promise.all([
       getPool().query(
-        `SELECT source_names AS "sources", file_count AS "fileCount", chunk_count AS "chunkCount",
-                embedding_provider AS "embeddingProvider", embedding_model AS "embeddingModel", scanned_at AS "scannedAt"
-         FROM codebase_indexes WHERE company_id = $1 AND target_app_id = $2`,
+        `SELECT i.source_names AS "sources", i.file_count AS "fileCount", i.chunk_count AS "chunkCount",
+                i.embedding_provider AS "embeddingProvider", i.embedding_model AS "embeddingModel", i.scanned_at AS "scannedAt",
+                (
+                  SELECT jsonb_agg(jsonb_build_object(
+                    'name', source.name,
+                    'fileCount', COALESCE(counts.file_count, 0),
+                    'chunkCount', COALESCE(counts.chunk_count, 0),
+                    'scannedAt', i.scanned_at
+                  ) ORDER BY source.position)
+                  FROM jsonb_array_elements_text(i.source_names) WITH ORDINALITY AS source(name, position)
+                  LEFT JOIN (
+                    SELECT source_name, COUNT(DISTINCT file_path)::integer AS file_count, COUNT(*)::integer AS chunk_count
+                    FROM codebase_chunks WHERE target_app_id = $2
+                    GROUP BY source_name
+                  ) counts ON counts.source_name = source.name
+                ) AS folders
+         FROM codebase_indexes i JOIN company_target_applications app ON app.id = i.target_app_id
+         WHERE app.company_id = $1 AND i.target_app_id = $2 AND app.deleted_at IS NULL`,
         [auth.session.user.tenantId, targetAppId]
       ),
       getPool().query(
-        `SELECT id, status, method, uploaded_files AS "uploadedFiles", processed_files AS "processedFiles",
-                chunk_count AS "chunkCount", error_message AS "errorMessage", updated_at AS "updatedAt"
-         FROM codebase_scan_jobs WHERE company_id = $1 AND target_app_id = $2
-         ORDER BY created_at DESC LIMIT 1`,
+        `SELECT j.id, j.status, j.method, j.uploaded_files AS "uploadedFiles", j.processed_files AS "processedFiles",
+                j.chunk_count AS "chunkCount", j.error_message AS "errorMessage", j.updated_at AS "updatedAt"
+         FROM codebase_scan_jobs j JOIN company_target_applications app ON app.id = j.target_app_id
+         WHERE app.company_id = $1 AND j.target_app_id = $2 AND app.deleted_at IS NULL
+         ORDER BY j.created_at DESC LIMIT 1`,
         [auth.session.user.tenantId, targetAppId]
       ),
       getScanSettings(auth.session.user.tenantId, targetAppId),

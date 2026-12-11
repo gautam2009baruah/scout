@@ -26,11 +26,12 @@ export async function createScanJob(session: AdminSession, targetAppId: string, 
   }
   if (method === "agent" && !agentCredentialHash) throw new Error("An agent scan requires a scoped credential.");
   const result = await getPool().query<{ id: string }>(
-    `INSERT INTO codebase_scan_jobs (company_id, target_app_id, requested_by, status, initial_revision, local_sources, shared_folders, method, agent_token_hash, agent_token_expires_at)
-     VALUES ($1, $2, $3, 'uploading',
-       (SELECT revision FROM codebase_indexes WHERE company_id = $1 AND target_app_id = $2), $4::jsonb, $5::jsonb, $6, $7,
-       CASE WHEN $7::text IS NOT NULL THEN now() + interval '24 hours' ELSE NULL END)
-     ON CONFLICT (company_id, target_app_id) WHERE status IN ('uploading', 'queued', 'scanning') DO NOTHING
+    `INSERT INTO codebase_scan_jobs (target_app_id, requested_by, status, initial_revision, local_sources, shared_folders, method, agent_token_hash, agent_token_expires_at)
+     SELECT $2, $3, 'uploading',
+       (SELECT revision FROM codebase_indexes WHERE target_app_id = $2), $4::jsonb, $5::jsonb, $6, $7,
+       CASE WHEN $7::text IS NOT NULL THEN now() + interval '24 hours' ELSE NULL END
+     FROM company_target_applications app WHERE app.id = $2 AND app.company_id = $1 AND app.deleted_at IS NULL
+     ON CONFLICT (target_app_id) WHERE status IN ('uploading', 'queued', 'scanning') DO NOTHING
      RETURNING id`,
     [session.user.tenantId, targetAppId, session.user.id, JSON.stringify(localSources), JSON.stringify(sharedFolders), method, agentCredentialHash ?? null]
   );
@@ -46,8 +47,10 @@ export async function uploadScanFiles(session: AdminSession, jobId: string, targ
     await client.query("BEGIN");
     try {
       const result = await client.query<{ target_app_id: string; local_sources: string[]; uploaded_files: number; uploaded_bytes: string }>(
-        `SELECT target_app_id, local_sources, uploaded_files, uploaded_bytes FROM codebase_scan_jobs
-         WHERE id = $1 AND company_id = $2 AND requested_by = $3 AND target_app_id = $4 AND status = 'uploading' AND method = 'upload' FOR UPDATE`,
+        `SELECT j.target_app_id, j.local_sources, j.uploaded_files, j.uploaded_bytes FROM codebase_scan_jobs j
+         JOIN company_target_applications app ON app.id = j.target_app_id
+         WHERE j.id = $1 AND app.company_id = $2 AND j.requested_by = $3 AND j.target_app_id = $4
+           AND app.deleted_at IS NULL AND j.status = 'uploading' AND j.method = 'upload' FOR UPDATE OF j`,
         [jobId, session.user.tenantId, session.user.id, targetAppId]
       );
       const job = result.rows[0];
@@ -86,7 +89,8 @@ export async function queueScanJob(session: AdminSession, jobId: string, targetA
   await assertAppAccess(session, targetAppId);
   const result = await getPool().query(
     `UPDATE codebase_scan_jobs j SET status = 'queued', updated_at = now()
-     WHERE j.id = $1 AND j.company_id = $2 AND j.target_app_id = $3 AND j.requested_by = $4 AND j.status = 'uploading' AND j.method <> 'agent'
+     WHERE j.id = $1 AND j.target_app_id = $3 AND j.requested_by = $4 AND j.status = 'uploading' AND j.method <> 'agent'
+       AND EXISTS (SELECT 1 FROM company_target_applications app WHERE app.id = j.target_app_id AND app.company_id = $2 AND app.deleted_at IS NULL)
        AND (j.uploaded_files > 0 OR jsonb_array_length(j.shared_folders) > 0)
        AND NOT EXISTS (
          SELECT 1 FROM jsonb_array_elements_text(j.local_sources) AS source(name)
@@ -105,8 +109,10 @@ export async function cancelScanJob(session: AdminSession, jobId: string, target
     await client.query("BEGIN");
     try {
       const result = await client.query(
-        `UPDATE codebase_scan_jobs SET status = 'cancelled', completed_at = now(), updated_at = now(), lease_token = NULL, agent_token_hash = NULL
-         WHERE id = $1 AND company_id = $2 AND target_app_id = $3 AND status IN ('uploading', 'queued', 'scanning') RETURNING id`,
+        `UPDATE codebase_scan_jobs j SET status = 'cancelled', completed_at = now(), updated_at = now(), lease_token = NULL, agent_token_hash = NULL
+         WHERE j.id = $1 AND j.target_app_id = $3 AND j.status IN ('uploading', 'queued', 'scanning')
+           AND EXISTS (SELECT 1 FROM company_target_applications app WHERE app.id = j.target_app_id AND app.company_id = $2 AND app.deleted_at IS NULL)
+         RETURNING j.id`,
         [jobId, session.user.tenantId, targetAppId]
       );
       if (!result.rowCount) throw new Error("The scan is no longer active.");

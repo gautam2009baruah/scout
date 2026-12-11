@@ -12,7 +12,15 @@ type DirectoryHandle = {
   values(): AsyncIterableIterator<DirectoryHandle | FileSystemFileHandle>;
 };
 type Folder = { name: string } & ({ files: File[]; handle?: never } | { handle: DirectoryHandle; files?: never });
-type IndexInfo = { sources: string[]; fileCount: number; chunkCount: number; scannedAt: string; embeddingProvider: string; embeddingModel: string };
+type IndexInfo = {
+  sources: string[];
+  folders: Array<{ name: string; fileCount: number; chunkCount: number; scannedAt: string }>;
+  fileCount: number;
+  chunkCount: number;
+  scannedAt: string;
+  embeddingProvider: string;
+  embeddingModel: string;
+};
 type Answer = { answer: string; sources: Array<{ source: string; path: string; startLine: number; endLine: number }> };
 type ScanJob = { id: string; method: ScanMethod; status: "uploading" | "queued" | "scanning" | "completed" | "failed" | "cancelled"; uploadedFiles: number; processedFiles: number; chunkCount: number; errorMessage: string | null };
 
@@ -467,11 +475,32 @@ export function CodebaseScanner({ targetApps }: { targetApps: App[] }) {
         </div>}
         {error && <p role="alert" className="mt-4 text-sm text-red-700">{error}</p>}
         {message && <p role="status" className="mt-4 text-sm text-green-700">{message}</p>}
-        {index && <div className="mt-4 rounded-lg bg-slate-50 p-3 text-sm text-slate-700">
+        {index && <section className="mt-4 rounded-lg bg-slate-50 p-3 text-sm text-slate-700" aria-labelledby="scanned-codebases-heading">
+          <h3 id="scanned-codebases-heading" className="mb-2 font-semibold text-slate-900">Scanned codebases</h3>
           <p>Last scan: {new Date(index.scannedAt).toLocaleString()} · {index.fileCount} files · {index.chunkCount} chunks</p>
-          <p>Folders: {index.sources.join(", ")}</p>
           <p>Embedding: {index.embeddingProvider} / {index.embeddingModel}</p>
-        </div>}
+          <div className="mt-3 overflow-x-auto">
+            <table className="w-full text-left text-sm">
+              <thead className="border-b border-slate-300 text-slate-900">
+                <tr>
+                  <th scope="col" className="px-3 py-2 font-semibold">Folder</th>
+                  <th scope="col" className="px-3 py-2 font-semibold">Indexed files</th>
+                  <th scope="col" className="px-3 py-2 font-semibold">Chunks</th>
+                  <th scope="col" className="px-3 py-2 font-semibold">Last scanned</th>
+                </tr>
+              </thead>
+              <tbody className="divide-y divide-slate-200">
+                {index.folders.map((folder) => <tr key={folder.name}>
+                  <th scope="row" className="break-all px-3 py-2 font-medium text-slate-900">{folder.name}</th>
+                  <td className="px-3 py-2">{folder.fileCount.toLocaleString()}</td>
+                  <td className="px-3 py-2">{folder.chunkCount.toLocaleString()}</td>
+                  <td className="whitespace-nowrap px-3 py-2">{new Date(folder.scannedAt).toLocaleString()}</td>
+                </tr>)}
+              </tbody>
+            </table>
+          </div>
+          <p className="mt-2 text-xs text-slate-500">Indexed files contain searchable code chunks; empty or whitespace-only files are not included in these per-folder counts.</p>
+        </section>}
       </section>
       <section className="rounded-lg border border-slate-300 bg-white p-6">
         <h3 className="font-semibold text-slate-950">Ask about this codebase</h3>

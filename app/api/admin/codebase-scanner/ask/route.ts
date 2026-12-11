@@ -30,8 +30,9 @@ export async function POST(request: Request) {
     }>(
       `SELECT c.source_name, c.file_path, c.start_line, c.end_line, c.content,
               i.embedding_provider, i.embedding_model, i.embedding_dimension
-       FROM codebase_chunks c JOIN codebase_indexes i USING (company_id, target_app_id)
-       WHERE c.company_id = $1 AND c.target_app_id = $2
+       FROM codebase_chunks c JOIN codebase_indexes i USING (target_app_id)
+       JOIN company_target_applications app ON app.id = c.target_app_id
+       WHERE app.company_id = $1 AND c.target_app_id = $2 AND app.deleted_at IS NULL
          AND i.embedding_provider = $3 AND i.embedding_model = $4 AND i.embedding_dimension = $5
        ORDER BY (CASE WHEN to_tsvector('simple', c.content) @@ plainto_tsquery('simple', $6) THEN 0 ELSE 1 END),
                 c.embedding <=> $7::vector

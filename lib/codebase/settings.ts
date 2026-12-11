@@ -65,20 +65,23 @@ export function parseScanSettings(input: unknown): ScanSettings {
 
 export async function getScanSettings(companyId: string, targetAppId: string): Promise<ScanSettings> {
   const result = await getPool().query<ScanSettings>(
-    `SELECT method, direct_folders AS "directFolders", agent_folders AS "agentFolders", scout_url AS "scoutUrl"
-     FROM codebase_scan_settings WHERE company_id = $1 AND target_app_id = $2`, [companyId, targetAppId]
+    `SELECT s.method, s.direct_folders AS "directFolders", s.agent_folders AS "agentFolders", s.scout_url AS "scoutUrl"
+     FROM codebase_scan_settings s JOIN company_target_applications app ON app.id = s.target_app_id
+     WHERE app.company_id = $1 AND s.target_app_id = $2 AND app.deleted_at IS NULL`, [companyId, targetAppId]
   );
   return result.rows[0] ?? { ...DEFAULT_SCAN_SETTINGS };
 }
 
 export async function saveScanSettings(session: AdminSession, targetAppId: string, settings: ScanSettings) {
   if (settings.method === "direct") await validateDirectFolders(session.user.tenantId, settings.directFolders);
-  await getPool().query(
-    `INSERT INTO codebase_scan_settings (company_id, target_app_id, method, direct_folders, agent_folders, scout_url)
-     VALUES ($1,$2,$3,$4::jsonb,$5::jsonb,$6)
-     ON CONFLICT (company_id, target_app_id) DO UPDATE SET method = EXCLUDED.method,
+  const result = await getPool().query(
+    `INSERT INTO codebase_scan_settings (target_app_id, method, direct_folders, agent_folders, scout_url)
+     SELECT $2,$3,$4::jsonb,$5::jsonb,$6
+     FROM company_target_applications app WHERE app.id = $2 AND app.company_id = $1 AND app.deleted_at IS NULL
+     ON CONFLICT (target_app_id) DO UPDATE SET method = EXCLUDED.method,
        direct_folders = EXCLUDED.direct_folders, agent_folders = EXCLUDED.agent_folders,
        scout_url = EXCLUDED.scout_url, updated_at = now()`,
     [session.user.tenantId, targetAppId, settings.method, JSON.stringify(settings.directFolders), JSON.stringify(settings.agentFolders), settings.scoutUrl]
   );
+  if (!result.rowCount) throw new Error("Selected target application is unavailable.");
 }
