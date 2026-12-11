@@ -1,7 +1,7 @@
 "use client";
 
 import { useCallback, useEffect, useRef, useState } from "react";
-import { HelpCircle, UploadCloud, X } from "lucide-react";
+import { FolderOpen, HelpCircle, X } from "lucide-react";
 import { isEligibleCodePath, MAX_FILE_BYTES, MAX_FILES, MAX_TOTAL_BYTES, MAX_UPLOAD_BATCH_BYTES } from "@/lib/codebase/files";
 import type { ScanMethod, ScanSettings } from "@/lib/codebase/settings";
 
@@ -280,6 +280,29 @@ export function CodebaseScanner({ targetApps }: { targetApps: App[] }) {
 
   const inputClass = "w-full rounded-lg border border-slate-300 bg-white px-3 py-2 text-sm text-slate-900";
   const buttonClass = "rounded-lg border border-slate-300 bg-white px-4 py-2 text-sm font-semibold text-slate-700 hover:bg-slate-50 disabled:opacity-50";
+  const selectedFolderPaths = folders.map((folder) => `${folder.name}/`).join("; ");
+  const scanControls = (
+    <div className="relative mt-4 flex items-center gap-2">
+      {method === "upload" && <div className="flex min-w-0 flex-1 overflow-hidden rounded-lg border border-slate-300 bg-white">
+        <input type="text" readOnly value={selectedFolderPaths} title={selectedFolderPaths || "No folder selected"} aria-label="Selected folder paths" placeholder="No folder selected" className="min-w-0 flex-1 bg-slate-50 px-3 py-2 text-sm text-slate-900" />
+        <button type="button" className="inline-flex shrink-0 items-center gap-2 whitespace-nowrap border-l border-slate-300 px-4 py-2 text-sm font-semibold text-slate-700 hover:bg-slate-50 disabled:opacity-50" disabled={busy || loadingIndex || !targetAppId} onClick={() => folderInput.current?.click()}>
+          <FolderOpen className="h-4 w-4" aria-hidden="true" />
+          <span>Select folder</span>
+        </button>
+      </div>}
+      <button type="button" className="rounded-lg bg-blue-700 px-4 py-2 text-sm font-semibold text-white hover:bg-blue-800 disabled:opacity-50" onClick={startScan} disabled={busy || loadingIndex || Boolean(activeJob) || !targetAppId}>
+        {busy ? "Working..." : method === "agent" ? "Generate scan configuration" : index ? "Rescan" : "Scan"}
+      </button>
+      <details className="group">
+        <summary aria-label="Scan limits and exclusions" title="Scan limits and exclusions" className="inline-flex cursor-pointer list-none items-center justify-center rounded-lg border border-slate-300 bg-white p-2 text-slate-600 transition hover:bg-slate-50 [&::-webkit-details-marker]:hidden">
+          <HelpCircle className="h-4 w-4" aria-hidden="true" />
+        </summary>
+        <div className="absolute bottom-full left-0 z-50 mb-2 w-[min(30rem,100%)] rounded-xl border border-slate-200 bg-white p-4 text-sm text-slate-700 shadow-2xl">
+          50,000 supported files, 512 MB source text, 1 MB per file and 250,000 chunks. Dependencies, generated directories, hidden files and common secret filenames are excluded, but review folders for secrets yourself.
+        </div>
+      </details>
+    </div>
+  );
   return (
     <div className="space-y-5">
       <section className="rounded-lg border border-slate-300 bg-white p-6">
@@ -381,30 +404,15 @@ export function CodebaseScanner({ targetApps }: { targetApps: App[] }) {
               <button type="button" className="rounded p-1 text-slate-500 hover:bg-slate-100" aria-label="Close browser upload help" onClick={() => { setUploadHelpOpen(false); uploadHelpButton.current?.focus(); }}><X className="h-4 w-4" aria-hidden="true" /></button>
             </div>
             <p className="mt-3 text-sm text-slate-700"><strong>This option uploads supported source files.</strong> Files are sent in batches and temporarily stored in PostgreSQL for the worker. Temporary files are deleted after completion, failure or cancellation; the chunks and embeddings remain.</p>
-            <p className="mt-2 text-sm text-slate-600">Add folders one at a time. Keep this page open until all uploads are queued. For large codebases or slow connections, prefer direct scanning or the agent. Browser selections cannot be saved: reselect every folder for each rescan.</p>
+            <p className="mt-2 text-sm text-slate-600">Add folders one at a time. Selecting a folder does not upload files; uploading and scanning start only when you click Scan or Rescan. Keep this page open until all uploads are queued. For large codebases or slow connections, prefer direct scanning or the agent. Browser selections cannot be saved: reselect every folder for each rescan.</p>
           </div>}
           <p className="mt-1 text-sm text-slate-600">Select your codebase folder.</p>
-          <button type="button" className="mt-3 flex w-full flex-col items-center justify-center gap-2 rounded-lg border-2 border-dashed border-emerald-300 bg-white px-4 py-6 text-sm font-semibold text-emerald-800 transition hover:border-emerald-500 hover:bg-emerald-50 disabled:cursor-not-allowed disabled:opacity-50" disabled={busy || loadingIndex || !targetAppId} onClick={() => folderInput.current?.click()}>
-            <UploadCloud className="h-8 w-8" aria-hidden="true" />
-            <span>Upload codebase folder</span>
-          </button>
+          {scanControls}
           <ul className="mt-3 space-y-2 text-sm">
             {folders.map((folder) => <li key={folder.name} className="flex items-center justify-between gap-2"><span>{folder.name} ({folder.files.length} supported files)</span><button type="button" className="text-red-700 underline" aria-label={`Remove upload folder ${folder.name}`} disabled={busy} onClick={() => setFolders((current) => current.filter((item) => item !== folder))}>Remove</button></li>)}
           </ul>
         </section>}
-        <div className="relative mt-4 flex items-center gap-2">
-          <button type="button" className="rounded-lg bg-blue-700 px-4 py-2 text-sm font-semibold text-white hover:bg-blue-800 disabled:opacity-50" onClick={startScan} disabled={busy || loadingIndex || Boolean(activeJob) || !targetAppId}>
-            {busy ? "Working..." : method === "agent" ? "Generate scan configuration" : index ? "Rescan" : "Scan"}
-          </button>
-          <details className="group">
-            <summary aria-label="Scan limits and exclusions" title="Scan limits and exclusions" className="inline-flex cursor-pointer list-none items-center justify-center rounded-lg border border-slate-300 bg-white p-2 text-slate-600 transition hover:bg-slate-50 [&::-webkit-details-marker]:hidden">
-              <HelpCircle className="h-4 w-4" aria-hidden="true" />
-            </summary>
-            <div className="absolute bottom-full left-0 z-50 mb-2 w-[min(30rem,100%)] rounded-xl border border-slate-200 bg-white p-4 text-sm text-slate-700 shadow-2xl">
-              50,000 supported files, 512 MB source text, 1 MB per file and 250,000 chunks. Dependencies, generated directories, hidden files and common secret filenames are excluded, but review folders for secrets yourself.
-            </div>
-          </details>
-        </div>
+        {method !== "upload" && scanControls}
         {job && <div className="mt-4 rounded-lg border border-slate-200 p-3 text-sm text-slate-700" role="status">
           <p>Scan method: {methods.find((option) => option.id === job.method)?.title || job.method}</p>
           <p>Scan status: <strong>{job.status}</strong> · {job.processedFiles} files processed · {job.chunkCount} chunks indexed</p>

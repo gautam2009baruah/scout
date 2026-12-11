@@ -135,8 +135,9 @@ save settings; generating an agent configuration also saves its settings:
   generate a scan configuration. Run the executable with `--config
   scout-agent-config.json`. The executable bundles Node.js, so end users need
   no runtime installation. Only source chunks and metadata are sent to Scout.
-- **Browser upload:** select local folders one at a time; supported source
-  files are uploaded in batches. Reselect them for each rescan. Keep the page
+- **Browser upload:** select local folders one at a time. Selection alone
+  does not upload files; click Scan or Rescan to upload and queue scanning.
+  Supported source files are uploaded in batches. Reselect them for each rescan. Keep the page
   open until upload finishes.
 
 Direct folders must be accessible to Scout and explicitly allowlisted per
