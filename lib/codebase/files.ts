@@ -15,12 +15,18 @@ const extensions = new Set([
   "yml", "yaml", "json", "xml", "sh", "ps1",
 ]);
 
-export function isEligibleCodePath(input: string): boolean {
+export function isEligibleCodeDirectory(input: string): boolean {
   if (input.length > 4096) return false;
   const parts = input.replace(/\\/g, "/").split("/");
   if (parts.some((part) => !part || part === "." || part === "..")) return false;
   if (parts.some((part) => part.startsWith("."))) return false;
   if (parts.some((part) => excludedDirectories.has(part.toLowerCase()))) return false;
+  return true;
+}
+
+export function isEligibleCodePath(input: string): boolean {
+  if (!isEligibleCodeDirectory(input)) return false;
+  const parts = input.replace(/\\/g, "/").split("/");
   const name = parts[parts.length - 1].toLowerCase();
   if (name.startsWith(".") || /(^|[._-])(secrets?|credentials?|private|passwords?|tokens?)([._-]|$)/.test(name)) return false;
   if (name === "package-lock.json" || name === "pnpm-lock.yaml") return false;

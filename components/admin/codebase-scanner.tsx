@@ -2,11 +2,16 @@
 
 import { useCallback, useEffect, useRef, useState } from "react";
 import { FolderOpen, HelpCircle, X } from "lucide-react";
-import { isEligibleCodePath, MAX_FILE_BYTES, MAX_FILES, MAX_TOTAL_BYTES, MAX_UPLOAD_BATCH_BYTES } from "@/lib/codebase/files";
+import { isEligibleCodeDirectory, isEligibleCodePath, MAX_FILE_BYTES, MAX_FILES, MAX_TOTAL_BYTES, MAX_UPLOAD_BATCH_BYTES } from "@/lib/codebase/files";
 import type { ScanMethod, ScanSettings } from "@/lib/codebase/settings";
 
 type App = { id: string; name: string };
-type Folder = { name: string; files: File[] };
+type DirectoryHandle = {
+  kind: "directory";
+  name: string;
+  values(): AsyncIterableIterator<DirectoryHandle | FileSystemFileHandle>;
+};
+type Folder = { name: string } & ({ files: File[]; handle?: never } | { handle: DirectoryHandle; files?: never });
 type IndexInfo = { sources: string[]; fileCount: number; chunkCount: number; scannedAt: string; embeddingProvider: string; embeddingModel: string };
 type Answer = { answer: string; sources: Array<{ source: string; path: string; startLine: number; endLine: number }> };
 type ScanJob = { id: string; method: ScanMethod; status: "uploading" | "queued" | "scanning" | "completed" | "failed" | "cancelled"; uploadedFiles: number; processedFiles: number; chunkCount: number; errorMessage: string | null };
@@ -128,6 +133,27 @@ export function CodebaseScanner({ targetApps }: { targetApps: App[] }) {
     setMessage(`${name}: selected ${files.length} supported files; excluded files were not added.`);
   }
 
+  async function selectLocalFolder() {
+    const browser: Window & { showDirectoryPicker?: (options: { mode: "read" }) => Promise<DirectoryHandle> } = window;
+    if (!browser.showDirectoryPicker) {
+      folderInput.current?.click();
+      return;
+    }
+    try {
+      const handle = await browser.showDirectoryPicker({ mode: "read" });
+      if (folders.some((folder) => folder.name.toLowerCase() === handle.name.toLowerCase())) {
+        setError("A local folder with this name is already selected.");
+        return;
+      }
+      setFolders((current) => [...current, { name: handle.name, handle }]);
+      setError("");
+      setMessage(`${handle.name}: folder selected. Files will be read and uploaded only when you click Scan or Rescan.`);
+    } catch (cause) {
+      if (cause instanceof DOMException && cause.name === "AbortError") return;
+      setError(cause instanceof Error ? cause.message : "Unable to select the folder.");
+    }
+  }
+
   function addSharedFolder() {
     const value = shareInput.trim();
     if (!value) return;
@@ -157,18 +183,35 @@ export function CodebaseScanner({ targetApps }: { targetApps: App[] }) {
       return;
     }
     if (index && !window.confirm("Rescanning replaces the entire previous index with only the folders currently selected. Continue?")) return;
-    const files = (method === "upload" ? folders : []).flatMap((folder) => folder.files.map((file) => ({
-      file, sourceName: folder.name, filePath: file.webkitRelativePath.slice(folder.name.length + 1),
-    })));
-    if (files.length > MAX_FILES || files.reduce((total, item) => total + item.file.size, 0) > MAX_TOTAL_BYTES ||
-        files.some((item) => item.file.size > MAX_FILE_BYTES)) {
-      setError("Selected files exceed the limits: 50,000 files, 512 MB total, and 1 MB per file.");
-      return;
-    }
     setBusy(true);
     let jobId = "";
     let queued = false;
     try {
+      const files: Array<{ file: File; sourceName: string; filePath: string }> = [];
+      let totalBytes = 0;
+      function addFile(file: File, sourceName: string, filePath: string) {
+        totalBytes += file.size;
+        if (files.length >= MAX_FILES || totalBytes > MAX_TOTAL_BYTES || file.size > MAX_FILE_BYTES) {
+          throw new Error("Selected files exceed the limits: 50,000 files, 512 MB total, and 1 MB per file.");
+        }
+        files.push({ file, sourceName, filePath });
+      }
+      async function readDirectory(handle: DirectoryHandle, sourceName: string, prefix = "") {
+        for await (const entry of handle.values()) {
+          const path = `${prefix}${entry.name}`;
+          if (entry.kind === "directory") {
+            if (isEligibleCodeDirectory(path)) await readDirectory(entry, sourceName, `${path}/`);
+          } else if (isEligibleCodePath(path)) {
+            addFile(await entry.getFile(), sourceName, path);
+          }
+        }
+      }
+      for (const folder of method === "upload" ? folders : []) {
+        const previousCount = files.length;
+        if (folder.handle) await readDirectory(folder.handle, folder.name);
+        else for (const file of folder.files) addFile(file, folder.name, file.webkitRelativePath.slice(folder.name.length + 1));
+        if (files.length === previousCount) throw new Error(`${folder.name}: this folder contains no supported source files.`);
+      }
       await saveSettings();
       async function action(payload: Record<string, unknown>) {
         const response = await fetch("/api/admin/codebase-scanner", {
@@ -285,7 +328,7 @@ export function CodebaseScanner({ targetApps }: { targetApps: App[] }) {
     <div className="relative mt-4 flex items-center gap-2">
       {method === "upload" && <div className="flex min-w-0 flex-1 overflow-hidden rounded-lg border border-slate-300 bg-white">
         <input type="text" readOnly value={selectedFolderPaths} title={selectedFolderPaths || "No folder selected"} aria-label="Selected folder paths" placeholder="No folder selected" className="min-w-0 flex-1 bg-slate-50 px-3 py-2 text-sm text-slate-900" />
-        <button type="button" className="inline-flex shrink-0 items-center gap-2 whitespace-nowrap border-l border-slate-300 px-4 py-2 text-sm font-semibold text-slate-700 hover:bg-slate-50 disabled:opacity-50" disabled={busy || loadingIndex || !targetAppId} onClick={() => folderInput.current?.click()}>
+        <button type="button" className="inline-flex shrink-0 items-center gap-2 whitespace-nowrap border-l border-slate-300 px-4 py-2 text-sm font-semibold text-slate-700 hover:bg-slate-50 disabled:opacity-50" disabled={busy || loadingIndex || !targetAppId} onClick={selectLocalFolder}>
           <FolderOpen className="h-4 w-4" aria-hidden="true" />
           <span>Select folder</span>
         </button>
@@ -405,11 +448,12 @@ export function CodebaseScanner({ targetApps }: { targetApps: App[] }) {
             </div>
             <p className="mt-3 text-sm text-slate-700"><strong>This option uploads supported source files.</strong> Files are sent in batches and temporarily stored in PostgreSQL for the worker. Temporary files are deleted after completion, failure or cancellation; the chunks and embeddings remain.</p>
             <p className="mt-2 text-sm text-slate-600">Add folders one at a time. Selecting a folder does not upload files; uploading and scanning start only when you click Scan or Rescan. Keep this page open until all uploads are queued. For large codebases or slow connections, prefer direct scanning or the agent. Browser selections cannot be saved: reselect every folder for each rescan.</p>
+            <p className="mt-2 text-sm text-slate-600">Chrome and Edge on HTTPS or localhost use a folder picker and read files only after Scan. Other browsers use a file picker that may say &quot;Upload&quot; and count local files during selection; that browser prompt does not send files to Scout.</p>
           </div>}
           <p className="mt-1 text-sm text-slate-600">Select your codebase folder.</p>
           {scanControls}
           <ul className="mt-3 space-y-2 text-sm">
-            {folders.map((folder) => <li key={folder.name} className="flex items-center justify-between gap-2"><span>{folder.name} ({folder.files.length} supported files)</span><button type="button" className="text-red-700 underline" aria-label={`Remove upload folder ${folder.name}`} disabled={busy} onClick={() => setFolders((current) => current.filter((item) => item !== folder))}>Remove</button></li>)}
+            {folders.map((folder) => <li key={folder.name} className="flex items-center justify-between gap-2"><span>{folder.name}{folder.files ? ` (${folder.files.length} supported files)` : " (selected)"}</span><button type="button" className="text-red-700 underline" aria-label={`Remove upload folder ${folder.name}`} disabled={busy} onClick={() => setFolders((current) => current.filter((item) => item !== folder))}>Remove</button></li>)}
           </ul>
         </section>}
         {method !== "upload" && scanControls}

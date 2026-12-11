@@ -137,6 +137,9 @@ save settings; generating an agent configuration also saves its settings:
   no runtime installation. Only source chunks and metadata are sent to Scout.
 - **Browser upload:** select local folders one at a time. Selection alone
   does not upload files; click Scan or Rescan to upload and queue scanning.
+  Chrome and Edge on HTTPS or localhost use a directory picker; folder contents
+  are read only after Scan. Other browsers fall back to a file picker whose
+  built-in "Upload" confirmation only grants local file access, not a transfer.
   Supported source files are uploaded in batches. Reselect them for each rescan. Keep the page
   open until upload finishes.
 

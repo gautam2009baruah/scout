@@ -1,7 +1,7 @@
 import assert from "node:assert/strict";
 import path from "node:path";
 import test from "node:test";
-import { chunkCode, isEligibleCodePath } from "../lib/codebase/files";
+import { chunkCode, isEligibleCodeDirectory, isEligibleCodePath } from "../lib/codebase/files";
 import { isWithin, validateVector } from "../lib/codebase/scanner";
 import { parseScanSettings, normalizeScoutUrl } from "../lib/codebase/settings";
 import { parseAgentBatch } from "../lib/codebase/agent-protocol";
@@ -12,6 +12,13 @@ test("only supported paths outside hidden, generated and secret locations are in
     "../secret.ts", "src/.env", ".git/config.json", "node_modules/pkg/index.js",
     "src/credentials.json", "dist/app.js", "src/data.png", "src/app.min.js", "package-lock.json",
   ]) assert.equal(isEligibleCodePath(path), false, path);
+});
+
+test("browser directory traversal skips dependency and hidden trees without excluding dotted source folders", () => {
+  for (const directory of ["src", "src/orders.api"]) assert.equal(isEligibleCodeDirectory(directory), true);
+  for (const directory of ["node_modules", "src/dist", ".git", "src/.cache", "../src"]) {
+    assert.equal(isEligibleCodeDirectory(directory), false, directory);
+  }
 });
 
 test("chunks preserve line numbers and split long lines without losing content", () => {
