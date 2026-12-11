@@ -1,6 +1,7 @@
 "use client";
 
 import { useCallback, useEffect, useRef, useState } from "react";
+import { HelpCircle, UploadCloud, X } from "lucide-react";
 import { isEligibleCodePath, MAX_FILE_BYTES, MAX_FILES, MAX_TOTAL_BYTES, MAX_UPLOAD_BATCH_BYTES } from "@/lib/codebase/files";
 import type { ScanMethod, ScanSettings } from "@/lib/codebase/settings";
 
@@ -32,12 +33,13 @@ export function CodebaseScanner({ targetApps }: { targetApps: App[] }) {
   const [job, setJob] = useState<ScanJob | null>(null);
   const [loadingIndex, setLoadingIndex] = useState(false);
   const [busy, setBusy] = useState(false);
-  const [acknowledged, setAcknowledged] = useState(false);
+  const [uploadHelpOpen, setUploadHelpOpen] = useState(false);
   const [error, setError] = useState("");
   const [message, setMessage] = useState("");
   const [question, setQuestion] = useState("");
   const [answer, setAnswer] = useState<Answer | null>(null);
   const folderInput = useRef<HTMLInputElement>(null);
+  const uploadHelpButton = useRef<HTMLButtonElement>(null);
   const activeJob = job && ["uploading", "queued", "scanning"].includes(job.status);
 
   useEffect(() => {
@@ -73,7 +75,7 @@ export function CodebaseScanner({ targetApps }: { targetApps: App[] }) {
     setAgentFolders([]);
     setShareInput("");
     setAgentFolderInput("");
-    setAcknowledged(false);
+    setUploadHelpOpen(false);
     setMessage("");
     setError("");
     if (!targetAppId) { setLoadingIndex(false); return; }
@@ -147,23 +149,11 @@ export function CodebaseScanner({ targetApps }: { targetApps: App[] }) {
     if (!response.ok) throw new Error(data.message || "Unable to save scanner settings.");
   }
 
-  async function saveSetup() {
-    setBusy(true);
-    setError("");
-    try { await saveSettings(); setMessage("Scanner settings saved for this target app."); }
-    catch (cause) { setError(cause instanceof Error ? cause.message : "Unable to save scanner settings."); }
-    finally { setBusy(false); }
-  }
-
   async function startScan() {
     setError("");
     setMessage("");
     if (!targetAppId || (method === "upload" ? !folders.length : method === "direct" ? !sharedFolders.length : !agentFolders.length)) {
       setError("Select a target app and at least one folder.");
-      return;
-    }
-    if (!acknowledged) {
-      setError("Confirm that you are authorized to process the selected code.");
       return;
     }
     if (index && !window.confirm("Rescanning replaces the entire previous index with only the folders currently selected. Continue?")) return;
@@ -305,7 +295,7 @@ export function CodebaseScanner({ targetApps }: { targetApps: App[] }) {
           <legend className="text-sm font-semibold text-slate-900">Choose a scanning method</legend>
           <div className="mt-2 grid gap-3 lg:grid-cols-3">
             {methods.map((option) => <label key={option.id} className={`cursor-pointer rounded-lg border-2 p-4 ${method === option.id ? "border-blue-600 bg-blue-50" : "border-slate-200 bg-white"}`}>
-              <span className="flex items-start gap-2"><input className="mt-1" type="radio" name="scan-method" value={option.id} checked={method === option.id} onChange={() => { setMethod(option.id); setMessage(""); setError(""); }} /><span className="font-semibold text-slate-900">{option.title}</span></span>
+              <span className="flex items-start gap-2"><input className="mt-1" type="radio" name="scan-method" value={option.id} checked={method === option.id} onChange={() => { setMethod(option.id); setUploadHelpOpen(false); setMessage(""); setError(""); }} /><span className="font-semibold text-slate-900">{option.title}</span></span>
               <span className="mt-2 block text-sm text-slate-600">{option.description}</span>
             </label>)}
           </div>
@@ -334,7 +324,7 @@ export function CodebaseScanner({ targetApps }: { targetApps: App[] }) {
               <li>On the Scout server, apply migrations and configure the app&apos;s embedding provider in AI Configuration.</li>
               <li>Allowlist company-specific parent folders in CODEBASE_SCANNER_SHARE_ROOTS. Restart the web app and worker after changing it.</li>
               <li>Run <code>npm run jobs:codebase</code> as a persistent service with read access to the selected folders.</li>
-              <li>Add project folders here, save settings, and start scanning. You may close the page once the scan is queued.</li>
+              <li>Add project folders here and start scanning. Settings are saved automatically. You may close the page once the scan is queued.</li>
             </ol>
             <p className="mt-2">For a worker on another OS or machine where paths are not visible to the web app, use the local-agent method instead. No share password is stored by this page.</p>
           </details>
@@ -367,8 +357,8 @@ export function CodebaseScanner({ targetApps }: { targetApps: App[] }) {
             <p className="mt-2">A developer runs <code>npm run codebase-agent:build</code> on Windows x64 and Linux x64 using Node.js 22 or 24, then copies both generated executable files into <code>codebase-agent/dist</code> on the Scout server. Builds bundle Node.js; end users do not install it. Sign executables according to your organization&apos;s policy.</p>
           </details>
           <ol className="mt-4 list-inside list-decimal space-y-2 text-sm text-slate-700">
-            <li>Save the folder paths and Scout address. Download the matching executable above.</li>
-            <li>Click <strong>Generate scan configuration</strong> below. This creates a scan and downloads a credential file valid for 24 hours, restricted to that scan.</li>
+            <li>Enter the folder paths and Scout address. Download the matching executable above.</li>
+            <li>Click <strong>Generate scan configuration</strong> below. This saves the settings, creates a scan and downloads a credential file valid for 24 hours, restricted to that scan.</li>
             <li>Transfer the executable and <code>scout-agent-config.json</code> securely to the code machine. Review the paths and destination URL before running.</li>
             <li>Run one of the commands below. The agent reads folders locally and sends chunks in retryable batches. Scout&apos;s worker creates embeddings and activates the index.</li>
           </ol>
@@ -376,26 +366,38 @@ export function CodebaseScanner({ targetApps }: { targetApps: App[] }) {
           <p className="mt-2 text-xs text-slate-600">Keep the configuration private; do not commit it. Cancel the scan to revoke its upload credential. If the agent is interrupted, cancel and generate a fresh configuration. Each rescan needs a new configuration. Chunk contents still contain source code.</p>
         </section>}
 
-        {method === "upload" && <section className="mt-4 rounded-lg border border-emerald-200 bg-emerald-50/30 p-4" aria-labelledby="upload-heading">
-          <h3 id="upload-heading" className="font-semibold text-slate-900">Browser-upload setup</h3>
-          <p className="mt-1 text-sm text-slate-600">Choose folders on this computer using a browser with folder selection support, such as Chrome or Edge. No agent or network-share configuration is needed.</p>
-          <button type="button" className={`${buttonClass} mt-3`} disabled={busy || loadingIndex || !targetAppId} onClick={() => folderInput.current?.click()}>Select folder to upload</button>
+        {method === "upload" && <section className="relative mt-4 rounded-lg border border-emerald-200 bg-emerald-50/30 p-4" aria-labelledby="upload-heading">
+          <div className="flex items-center justify-between gap-3">
+            <h3 id="upload-heading" className="font-semibold text-slate-900">Browser-upload setup</h3>
+            <button ref={uploadHelpButton} type="button" className="inline-flex items-center justify-center rounded-lg border border-slate-300 bg-white p-2 text-slate-600 transition hover:bg-slate-50" onClick={() => setUploadHelpOpen((current) => !current)} onKeyDown={(event) => { if (event.key === "Escape") setUploadHelpOpen(false); }} aria-label="Browser upload help" title="Browser upload help" aria-expanded={uploadHelpOpen} aria-controls="browser-upload-help">
+              <HelpCircle className="h-4 w-4" aria-hidden="true" />
+            </button>
+          </div>
+          {uploadHelpOpen && <div id="browser-upload-help" role="region" aria-label="Browser upload help" className="scrollbar-autohide absolute right-4 top-16 z-50 max-h-[calc(100vh-6rem)] w-[min(30rem,calc(100%-2rem))] overflow-y-auto rounded-xl border border-slate-200 bg-white p-4 shadow-2xl" onKeyDown={(event) => {
+            if (event.key === "Escape") { setUploadHelpOpen(false); uploadHelpButton.current?.focus(); }
+          }}>
+            <div className="flex items-start justify-between gap-3">
+              <h4 className="text-sm font-semibold text-slate-950">Browser upload help</h4>
+              <button type="button" className="rounded p-1 text-slate-500 hover:bg-slate-100" aria-label="Close browser upload help" onClick={() => { setUploadHelpOpen(false); uploadHelpButton.current?.focus(); }}><X className="h-4 w-4" aria-hidden="true" /></button>
+            </div>
+            <p className="mt-3 text-sm text-slate-700"><strong>This option uploads supported source files.</strong> Files are sent in batches and temporarily stored in PostgreSQL for the worker. Temporary files are deleted after completion, failure or cancellation; the chunks and embeddings remain.</p>
+            <p className="mt-2 text-sm text-slate-600">Add folders one at a time. Keep this page open until all uploads are queued. For large codebases or slow connections, prefer direct scanning or the agent. Browser selections cannot be saved: reselect every folder for each rescan.</p>
+          </div>}
+          <p className="mt-1 text-sm text-slate-600">Select your codebase folder.</p>
+          <button type="button" className="mt-3 flex w-full flex-col items-center justify-center gap-2 rounded-lg border-2 border-dashed border-emerald-300 bg-white px-4 py-6 text-sm font-semibold text-emerald-800 transition hover:border-emerald-500 hover:bg-emerald-50 disabled:cursor-not-allowed disabled:opacity-50" disabled={busy || loadingIndex || !targetAppId} onClick={() => folderInput.current?.click()}>
+            <UploadCloud className="h-8 w-8" aria-hidden="true" />
+            <span>Upload codebase folder</span>
+          </button>
           <ul className="mt-3 space-y-2 text-sm">
             {folders.map((folder) => <li key={folder.name} className="flex items-center justify-between gap-2"><span>{folder.name} ({folder.files.length} supported files)</span><button type="button" className="text-red-700 underline" aria-label={`Remove upload folder ${folder.name}`} disabled={busy} onClick={() => setFolders((current) => current.filter((item) => item !== folder))}>Remove</button></li>)}
           </ul>
-          <p className="mt-3 text-sm text-slate-700"><strong>This option uploads supported source files.</strong> Files are sent in batches and temporarily stored in PostgreSQL for the worker. Temporary files are deleted after completion, failure or cancellation; the chunks and embeddings remain.</p>
-          <p className="mt-2 text-sm text-slate-600">Add folders one at a time. Keep this page open until all uploads are queued. For large codebases or slow connections, prefer direct scanning or the agent. Browser selections cannot be saved: reselect every folder for each rescan.</p>
         </section>}
-        <button type="button" className={`${buttonClass} mt-4`} disabled={busy || loadingIndex || !targetAppId} onClick={saveSetup}>Save settings</button>
-        <p className="mt-2 text-xs text-slate-500">Settings are saved per target app. Only the selected method&apos;s folders are scanned. Switching methods does not delete the current index.</p>
-        <label className="mt-4 flex items-start gap-2 text-sm text-slate-700">
-          <input type="checkbox" className="mt-1" checked={acknowledged} onChange={(event) => setAcknowledged(event.target.checked)} disabled={busy} />
-          <span>I am authorized to process this code and understand that code is stored in Scout and sent to the configured embedding provider. Questions may send retrieved code to the configured AI provider.</span>
-        </label>
+        <p className="mt-2 text-xs text-slate-500">Settings are saved automatically when you scan, rescan or generate an agent configuration. Only the selected method&apos;s folders are scanned. Switching methods does not delete the current index.</p>
+        <p className="mt-4 text-sm text-slate-700">Source code is stored in Scout and sent to the configured embedding provider. Questions may send retrieved code to the configured AI provider. Only scan code you are authorized to process.</p>
         <p className="mt-2 text-xs text-slate-500">All methods: maximum 50,000 supported files, 512 MB source text, 1 MB per file and 250,000 chunks. Dependencies, generated directories, hidden files and common secret filenames are excluded, but review folders for secrets yourself. Folders must have distinct names. Configure embeddings and AI in AI Configuration.</p>
         <p className="mt-2 text-sm font-semibold text-amber-800">A successful rescan replaces the entire previous index for this app, even when switching methods. Include every folder you want retained. Failed or cancelled scans preserve the previous index.</p>
-        <button type="button" className="mt-4 rounded-lg bg-blue-700 px-4 py-2 text-sm font-semibold text-white hover:bg-blue-800 disabled:opacity-50" onClick={startScan} disabled={busy || loadingIndex || Boolean(activeJob) || !targetAppId || !acknowledged}>
-          {busy ? "Working..." : method === "agent" ? "Generate scan configuration" : index ? "Rescan" : "Start Scan"}
+        <button type="button" className="mt-4 rounded-lg bg-blue-700 px-4 py-2 text-sm font-semibold text-white hover:bg-blue-800 disabled:opacity-50" onClick={startScan} disabled={busy || loadingIndex || Boolean(activeJob) || !targetAppId}>
+          {busy ? "Working..." : method === "agent" ? "Generate scan configuration" : index ? "Rescan" : "Scan"}
         </button>
         <p className="mt-2 text-xs text-slate-500">All methods require the Scout Codebase Scan worker. Once queued, processing continues after closing this page.</p>
         {job && <div className="mt-4 rounded-lg border border-slate-200 p-3 text-sm text-slate-700" role="status">
@@ -418,7 +420,7 @@ export function CodebaseScanner({ targetApps }: { targetApps: App[] }) {
         <h3 className="font-semibold text-slate-950">Ask about this codebase</h3>
         <p className="mt-1 text-sm text-slate-600">Answers use retrieved code and may be incomplete. Verify the cited source before acting.</p>
         <textarea className={`${inputClass} mt-3`} rows={3} maxLength={2000} value={question} onChange={(event) => setQuestion(event.target.value)} placeholder="What would you like to understand?" disabled={busy || !index} />
-        <button type="button" className={`${buttonClass} mt-2`} onClick={ask} disabled={busy || !index || !question.trim() || !acknowledged}>Ask</button>
+        <button type="button" className={`${buttonClass} mt-2`} onClick={ask} disabled={busy || !index || !question.trim()}>Ask</button>
         {answer && <div className="mt-4 space-y-3 text-sm text-slate-700">
           <p className="whitespace-pre-wrap">{answer.answer}</p>
           <div><strong>Retrieved sources</strong><ul className="mt-1 list-inside list-disc">{answer.sources.map((source, i) => <li key={`${source.source}-${source.path}-${source.startLine}-${i}`}>{source.source}/{source.path}:{source.startLine}-{source.endLine}</li>)}</ul></div>

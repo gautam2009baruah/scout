@@ -123,13 +123,14 @@ Retrieval behavior highlights:
 
 After running `npm run db:migrate`, grant the Codebase Scanner module to the
 appropriate roles or users. In Administration > Codebase Scanner, select a
-target app, choose one of the three methods, and save its settings:
+target app and choose one of the three methods. Scan and Rescan automatically
+save settings; generating an agent configuration also saves its settings:
 
 - **Direct folder / network share:** a company admin saves project folder
   paths inside server-approved roots. The web app validates these paths;
   the worker reads them directly. Both processes must see the same paths.
   Complete source files are not uploaded or persisted.
-- **Local scanner agent:** save the Scout HTTPS origin and absolute folder
+- **Local scanner agent:** enter the Scout HTTPS origin and absolute folder
   paths on the agent machine. Download the matching standalone executable and
   generate a scan configuration. Run the executable with `--config
   scout-agent-config.json`. The executable bundles Node.js, so end users need
