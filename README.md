@@ -123,11 +123,24 @@ Retrieval behavior highlights:
 
 After running `npm run db:migrate`, grant the Codebase Scanner module to the
 appropriate roles or users. In Administration > Codebase Scanner, select a
-target app and add local folders one at a time. Local folders are uploaded from
-the admin's browser; rescan requires selecting them again. Network folders
-must be accessible to the Scout server and explicitly allowlisted per company
-via `CODEBASE_SCANNER_SHARE_ROOTS`, a JSON object mapping company IDs to
-arrays of absolute paths, for example:
+target app, choose one of the three methods, and save its settings:
+
+- **Direct folder / network share:** a company admin saves project folder
+  paths inside server-approved roots. The web app validates these paths;
+  the worker reads them directly. Both processes must see the same paths.
+  Complete source files are not uploaded or persisted.
+- **Local scanner agent:** save the Scout HTTPS origin and absolute folder
+  paths on the agent machine. Download the matching standalone executable and
+  generate a scan configuration. Run the executable with `--config
+  scout-agent-config.json`. The executable bundles Node.js, so end users need
+  no runtime installation. Only source chunks and metadata are sent to Scout.
+- **Browser upload:** select local folders one at a time; supported source
+  files are uploaded in batches. Reselect them for each rescan. Keep the page
+  open until upload finishes.
+
+Direct folders must be accessible to Scout and explicitly allowlisted per
+company via `CODEBASE_SCANNER_SHARE_ROOTS`, a JSON object mapping company IDs
+to arrays of absolute paths, for example:
 
 ```env
 CODEBASE_SCANNER_SHARE_ROOTS={"company-uuid":["/mnt/code-shares"]}
@@ -136,8 +149,8 @@ CODEBASE_SCANNER_SHARE_ROOTS={"company-uuid":["/mnt/code-shares"]}
 On Windows, use JSON-escaped backslashes, for example
 `{"company-uuid":["\\\\fileserver\\code"]}`. Replace `company-uuid` with
 the company's actual ID and restart Scout and the scan worker after changing
-this setting. The
-Scout process account needs read access to the share. Symlinks are skipped.
+this setting. Scout process accounts need read access to the share.
+Symlinks are skipped.
 Do not allowlist broad server directories or overlapping roots between
 companies: scanner users can read supported files inside their company's roots.
 
@@ -149,16 +162,49 @@ hidden files, binary file types and common secret filenames are excluded, but
 these filters cannot guarantee that code contains no secrets. Review the
 selected folders before scanning.
 
+### Standalone agent downloads
+
+Run `npm run codebase-agent:build` on **Windows x64** to produce the `.exe`,
+and run the same command on **Linux x64** to produce the Linux executable.
+Packaging requires Node.js 22 or 24 and the project's development dependencies.
+Copy `scout-codebase-agent-windows-x64.exe` and
+`scout-codebase-agent-linux-x64` from their build machines into
+`codebase-agent/dist` on the Scout server. Do not copy intermediate SEA
+configuration/blob files. Sign executables according to your organization's
+policy before distributing them. The UI shows unavailable platforms explicitly.
+
+Generate a new agent configuration for every scan, transfer it securely with
+the executable, and run from a terminal:
+
+```powershell
+.\scout-codebase-agent-windows-x64.exe --config scout-agent-config.json
+```
+
+```sh
+chmod +x ./scout-codebase-agent-linux-x64
+./scout-codebase-agent-linux-x64 --config scout-agent-config.json
+```
+
+The configuration contains a **secret, scan-scoped credential**, stored only
+as a hash on the server, expiring after 24 hours. Do not commit or log it.
+Cancel the scan in Scout to revoke upload access. Delete the file after use.
+The agent retries identical batches safely, but does not resume a restarted
+process: cancel an interrupted scan and generate a fresh configuration. The
+agent machine needs outbound HTTPS access to Scout; no inbound ports, share
+credentials, database connection, embedding model or AI installation are needed.
+HTTP is accepted only for localhost development.
+
+### Background processing and limits
+
 Start `npm run jobs:codebase` as a persistent background process on a machine
 with the same Scout environment configuration and access to the database,
 configured embedding provider, and allowed network shares. Install the
 project's development dependencies as well: the worker uses `tsx` at runtime.
-The page uploads local folders in batches; keep it open until
-the upload is queued. The worker continues scanning after the page is closed.
+The worker processes all three methods and continues after the page is closed.
 If the worker stops, another worker can resume a stale job after 30 minutes;
 an interrupted upload must be cancelled and started again.
 
-Each scan is limited to 50,000 supported files, 512 MB in total, 1 MB per file
+Each scan is limited to 50,000 supported files, 512 MB of source text, 1 MB per file
 and 250,000 chunks. Local uploads and intermediate chunks are temporarily
 stored in PostgreSQL and removed when the job completes, fails or is
 cancelled. A successful rescan replaces the entire index for that target app,

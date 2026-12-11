@@ -2,6 +2,7 @@ import { getPool } from "@/lib/db/pool";
 import type { AdminSession } from "@/lib/admin/auth";
 import { assertAppAccess } from "./scanner";
 import { isEligibleCodePath, MAX_FILE_BYTES, MAX_FILES, MAX_TOTAL_BYTES } from "./files";
+import { validateDirectFolders, type ScanMethod } from "./settings";
 
 type Upload = { sourceName: string; filePath: string; data: Uint8Array };
 
@@ -9,7 +10,7 @@ function validSourceName(name: string) {
   return name.length > 0 && name.length <= 255 && !/[/\\\0]/.test(name) && name !== "." && name !== "..";
 }
 
-export async function createScanJob(session: AdminSession, targetAppId: string, localSources: string[], sharedFolders: string[]) {
+export async function createScanJob(session: AdminSession, targetAppId: string, localSources: string[], sharedFolders: string[], method: ScanMethod = "upload", agentCredentialHash?: string) {
   await assertAppAccess(session, targetAppId);
   if ((!localSources.length && !sharedFolders.length) || localSources.length + sharedFolders.length > 100 ||
       localSources.some((name) => !validSourceName(name)) ||
@@ -17,13 +18,21 @@ export async function createScanJob(session: AdminSession, targetAppId: string, 
       sharedFolders.some((folder) => !folder.trim() || folder.length > 4096)) {
     throw new Error("Select up to 100 distinct folders with valid names.");
   }
+  if (method === "direct") {
+    if (localSources.length || !sharedFolders.length) throw new Error("Direct scans require worker-accessible folders only.");
+    await validateDirectFolders(session.user.tenantId, sharedFolders);
+  } else if (sharedFolders.length) {
+    throw new Error("Choose one scanning method per scan.");
+  }
+  if (method === "agent" && !agentCredentialHash) throw new Error("An agent scan requires a scoped credential.");
   const result = await getPool().query<{ id: string }>(
-    `INSERT INTO codebase_scan_jobs (company_id, target_app_id, requested_by, status, initial_revision, local_sources, shared_folders)
+    `INSERT INTO codebase_scan_jobs (company_id, target_app_id, requested_by, status, initial_revision, local_sources, shared_folders, method, agent_token_hash, agent_token_expires_at)
      VALUES ($1, $2, $3, 'uploading',
-       (SELECT revision FROM codebase_indexes WHERE company_id = $1 AND target_app_id = $2), $4::jsonb, $5::jsonb)
+       (SELECT revision FROM codebase_indexes WHERE company_id = $1 AND target_app_id = $2), $4::jsonb, $5::jsonb, $6, $7,
+       CASE WHEN $7::text IS NOT NULL THEN now() + interval '24 hours' ELSE NULL END)
      ON CONFLICT (company_id, target_app_id) WHERE status IN ('uploading', 'queued', 'scanning') DO NOTHING
      RETURNING id`,
-    [session.user.tenantId, targetAppId, session.user.id, JSON.stringify(localSources), JSON.stringify(sharedFolders)]
+    [session.user.tenantId, targetAppId, session.user.id, JSON.stringify(localSources), JSON.stringify(sharedFolders), method, agentCredentialHash ?? null]
   );
   if (!result.rows.length) throw new Error("Another scan is already active for this application.");
   return result.rows[0].id;
@@ -38,7 +47,7 @@ export async function uploadScanFiles(session: AdminSession, jobId: string, targ
     try {
       const result = await client.query<{ target_app_id: string; local_sources: string[]; uploaded_files: number; uploaded_bytes: string }>(
         `SELECT target_app_id, local_sources, uploaded_files, uploaded_bytes FROM codebase_scan_jobs
-         WHERE id = $1 AND company_id = $2 AND requested_by = $3 AND target_app_id = $4 AND status = 'uploading' FOR UPDATE`,
+         WHERE id = $1 AND company_id = $2 AND requested_by = $3 AND target_app_id = $4 AND status = 'uploading' AND method = 'upload' FOR UPDATE`,
         [jobId, session.user.tenantId, session.user.id, targetAppId]
       );
       const job = result.rows[0];
@@ -77,7 +86,7 @@ export async function queueScanJob(session: AdminSession, jobId: string, targetA
   await assertAppAccess(session, targetAppId);
   const result = await getPool().query(
     `UPDATE codebase_scan_jobs j SET status = 'queued', updated_at = now()
-     WHERE j.id = $1 AND j.company_id = $2 AND j.target_app_id = $3 AND j.requested_by = $4 AND j.status = 'uploading'
+     WHERE j.id = $1 AND j.company_id = $2 AND j.target_app_id = $3 AND j.requested_by = $4 AND j.status = 'uploading' AND j.method <> 'agent'
        AND (j.uploaded_files > 0 OR jsonb_array_length(j.shared_folders) > 0)
        AND NOT EXISTS (
          SELECT 1 FROM jsonb_array_elements_text(j.local_sources) AS source(name)
@@ -96,13 +105,15 @@ export async function cancelScanJob(session: AdminSession, jobId: string, target
     await client.query("BEGIN");
     try {
       const result = await client.query(
-        `UPDATE codebase_scan_jobs SET status = 'cancelled', completed_at = now(), updated_at = now(), lease_token = NULL
+        `UPDATE codebase_scan_jobs SET status = 'cancelled', completed_at = now(), updated_at = now(), lease_token = NULL, agent_token_hash = NULL
          WHERE id = $1 AND company_id = $2 AND target_app_id = $3 AND status IN ('uploading', 'queued', 'scanning') RETURNING id`,
         [jobId, session.user.tenantId, targetAppId]
       );
       if (!result.rowCount) throw new Error("The scan is no longer active.");
       await client.query("DELETE FROM codebase_scan_files WHERE job_id = $1", [jobId]);
       await client.query("DELETE FROM codebase_scan_chunks WHERE job_id = $1", [jobId]);
+      await client.query("DELETE FROM codebase_agent_chunks WHERE job_id = $1", [jobId]);
+      await client.query("DELETE FROM codebase_agent_batches WHERE job_id = $1", [jobId]);
       await client.query("COMMIT");
     } catch (error) {
       await client.query("ROLLBACK");

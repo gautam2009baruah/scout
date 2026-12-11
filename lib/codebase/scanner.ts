@@ -1,11 +1,12 @@
 import { randomUUID } from "node:crypto";
-import { readdir, readFile, realpath, stat } from "node:fs/promises";
-import path from "node:path";
 import type { AdminSession } from "@/lib/admin/auth";
 import { listGuidedWorkflowTargetApps } from "@/lib/admin/guided-workflows";
 import { getPool } from "@/lib/db/pool";
 import { getEmbeddingProvider } from "@/lib/embedding/providers";
-import { chunkCode, isEligibleCodePath, MAX_CHUNKS, MAX_FILE_BYTES, MAX_FILES, MAX_TOTAL_BYTES, type CodeChunk } from "./files";
+import { chunkCode, MAX_CHUNKS, MAX_FILE_BYTES, MAX_FILES, MAX_TOTAL_BYTES, type CodeChunk } from "./files";
+import { readCodeFolder } from "./source-reader";
+import { validateDirectFolders } from "./settings";
+export { isWithin } from "./settings";
 
 type ScanJob = {
   id: string;
@@ -16,6 +17,8 @@ type ScanJob = {
   local_sources: string[];
   shared_folders: string[];
   lease_token: string;
+  method: string;
+  uploaded_files: number;
 };
 type SourceFile = { sourceName: string; filePath: string; data: Uint8Array };
 
@@ -26,50 +29,9 @@ export async function assertAppAccess(session: AdminSession, targetAppId: string
   }
 }
 
-export function isWithin(root: string, candidate: string) {
-  const relative = path.relative(root, candidate);
-  return relative === "" || (!relative.startsWith(`..${path.sep}`) && relative !== ".." && !path.isAbsolute(relative));
-}
-
 async function* readSharedFolder(folder: string, companyId: string): AsyncGenerator<SourceFile> {
-  let configuration: unknown;
-  try {
-    configuration = JSON.parse(process.env.CODEBASE_SCANNER_SHARE_ROOTS || "{}");
-  } catch {
-    throw new Error("CODEBASE_SCANNER_SHARE_ROOTS must map company IDs to allowed share paths.");
-  }
-  const roots: unknown = configuration && typeof configuration === "object" && !Array.isArray(configuration)
-    ? (configuration as Record<string, unknown>)[companyId] : undefined;
-  if (!Array.isArray(roots) || !roots.length || roots.some((root) => typeof root !== "string" || !path.isAbsolute(root))) {
-    throw new Error("Configure CODEBASE_SCANNER_SHARE_ROOTS with absolute allowed share paths for this company.");
-  }
-  if (!path.isAbsolute(folder)) throw new Error("Network folder paths must be absolute paths on the Scout server.");
-  const allowedRoots = await Promise.all(roots.map((root: string) => realpath(root)));
-  const resolved = await realpath(folder);
-  if (!allowedRoots.some((root) => isWithin(root, resolved))) throw new Error("Network folder is outside the configured allowed share roots.");
-  if (!(await stat(resolved)).isDirectory()) throw new Error("The selected network path is not a folder.");
-  const sourceName = path.basename(resolved) || resolved;
-  let directories = 0;
-  let found = false;
-  async function* visit(directory: string, relative: string): AsyncGenerator<SourceFile> {
-    directories++;
-    if (directories > 100000 || relative.split("/").length > 50) throw new Error("Network folder exceeds the directory traversal limit.");
-    for (const entry of await readdir(directory, { withFileTypes: true })) {
-      if (entry.isSymbolicLink()) continue;
-      const childRelative = relative ? `${relative}/${entry.name}` : entry.name;
-      const child = path.join(directory, entry.name);
-      if (entry.isDirectory()) {
-        if (isEligibleCodePath(`${childRelative}/placeholder.ts`)) yield* visit(child, childRelative);
-      } else if (entry.isFile() && isEligibleCodePath(childRelative)) {
-        const info = await stat(child);
-        if (info.size > MAX_FILE_BYTES) throw new Error(`File exceeds ${MAX_FILE_BYTES} bytes: ${sourceName}/${childRelative}`);
-        found = true;
-        yield { sourceName, filePath: childRelative, data: await readFile(child) };
-      }
-    }
-  }
-  yield* visit(resolved, "");
-  if (!found) throw new Error(`No supported files found in ${sourceName}.`);
+  await validateDirectFolders(companyId, [folder]);
+  yield* readCodeFolder(folder);
 }
 
 export function validateVector(vector: number[] | undefined, dimensions: number) {
@@ -93,7 +55,7 @@ export async function claimScanJob(): Promise<ScanJob | null> {
            WHERE status = 'queued' OR (status = 'scanning' AND updated_at < now() - interval '30 minutes')
            ORDER BY created_at LIMIT 1 FOR UPDATE SKIP LOCKED
          )
-         RETURNING id, company_id, target_app_id, requested_by, initial_revision, local_sources, shared_folders, lease_token`,
+         RETURNING id, company_id, target_app_id, requested_by, initial_revision, local_sources, shared_folders, lease_token, method, uploaded_files`,
         [randomUUID()]
       );
       const job = result.rows[0];
@@ -183,6 +145,25 @@ export async function processScanJob(job: ScanJob) {
     await markFileProcessed(job);
   }
   let afterId = "0";
+  if (job.method === "agent") {
+    fileCount = job.uploaded_files;
+    while (true) {
+      const result = await getPool().query<CodeChunk & { id: string }>(
+        `SELECT id, source_name AS "sourceName", file_path AS "filePath", start_line AS "startLine", end_line AS "endLine", content
+         FROM codebase_agent_chunks WHERE job_id = $1 AND id > $2::bigint ORDER BY id LIMIT 100`, [job.id, afterId]
+      );
+      if (!result.rows.length) break;
+      for (const row of result.rows) {
+        pending.push(row);
+        chunkCount++;
+        if (chunkCount > MAX_CHUNKS) throw new Error("Agent scan exceeds the chunk limit.");
+        if (pending.length === 16) await flushChunks();
+      }
+      afterId = result.rows[result.rows.length - 1].id;
+    }
+    await getPool().query("UPDATE codebase_scan_jobs SET processed_files = $3 WHERE id = $1 AND lease_token = $2", [job.id, job.lease_token, fileCount]);
+  }
+  afterId = "0";
   while (true) {
     const result = await getPool().query<{ id: string; source_name: string; file_path: string; content: Buffer }>(
       `SELECT id, source_name, file_path, content FROM codebase_scan_files
@@ -235,6 +216,8 @@ export async function processScanJob(job: ScanJob) {
       );
       await client.query("DELETE FROM codebase_scan_files WHERE job_id = $1", [job.id]);
       await client.query("DELETE FROM codebase_scan_chunks WHERE job_id = $1", [job.id]);
+      await client.query("DELETE FROM codebase_agent_chunks WHERE job_id = $1", [job.id]);
+      await client.query("DELETE FROM codebase_agent_batches WHERE job_id = $1", [job.id]);
       await client.query("UPDATE codebase_scan_jobs SET status = 'completed', lease_token = NULL, updated_at = now(), completed_at = now() WHERE id = $1", [job.id]);
       await client.query("COMMIT");
     } catch (error) {
@@ -259,6 +242,8 @@ export async function failScanJob(job: ScanJob, error: unknown) {
       if (result.rowCount) {
         await client.query("DELETE FROM codebase_scan_files WHERE job_id = $1", [job.id]);
         await client.query("DELETE FROM codebase_scan_chunks WHERE job_id = $1", [job.id]);
+        await client.query("DELETE FROM codebase_agent_chunks WHERE job_id = $1", [job.id]);
+        await client.query("DELETE FROM codebase_agent_batches WHERE job_id = $1", [job.id]);
       }
       await client.query("COMMIT");
     } catch (failure) {

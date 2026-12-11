@@ -3,6 +3,8 @@ import path from "node:path";
 import test from "node:test";
 import { chunkCode, isEligibleCodePath } from "../lib/codebase/files";
 import { isWithin, validateVector } from "../lib/codebase/scanner";
+import { parseScanSettings, normalizeScoutUrl } from "../lib/codebase/settings";
+import { parseAgentBatch } from "../lib/codebase/agent-protocol";
 
 test("only supported paths outside hidden, generated and secret locations are indexed", () => {
   for (const path of ["src/orders.ts", "api/handler.py", "docs/guide.md"]) assert.equal(isEligibleCodePath(path), true, path);
@@ -38,4 +40,31 @@ test("network share access cannot escape an allowed root or use a sibling prefix
   assert.equal(isWithin(root, path.join(root, "project")), true);
   assert.equal(isWithin(root, `${root}-other`), false);
   assert.equal(isWithin(root, path.resolve(root, "..")), false);
+});
+
+test("scanner settings distinguish methods and accept folders for either agent OS", () => {
+  const settings = parseScanSettings({
+    method: "agent", directFolders: [], agentFolders: ["C:\\Code\\orders", "/srv/code/billing"], scoutUrl: "https://scout.example.com/",
+  });
+  assert.equal(settings.method, "agent");
+  assert.equal(settings.scoutUrl, "https://scout.example.com");
+  assert.equal(settings.agentFolders.length, 2);
+  assert.throws(() => parseScanSettings({ ...settings, method: "unknown" }), /valid scanning method/);
+  assert.throws(() => parseScanSettings({ ...settings, agentFolders: ["relative-folder"] }), /absolute/);
+});
+
+test("agent destination rejects insecure remote URLs and credential-bearing URLs", () => {
+  assert.equal(normalizeScoutUrl("http://localhost:3000"), "http://localhost:3000");
+  for (const url of ["http://scout.example.com", "https://user:pass@scout.example.com", "https://scout.example.com/api", "https://scout.example.com?key=value"]) {
+    assert.throws(() => normalizeScoutUrl(url), /HTTPS Scout origin/);
+  }
+});
+
+test("agent chunks are bounded and restricted to configured sources", () => {
+  const batch = { sequence: 0, filesCompleted: 1, chunks: chunkCode("orders", "src/orders.ts", "export const active = true;") };
+  assert.deepEqual(parseAgentBatch(batch, ["orders"]), batch);
+  assert.throws(() => parseAgentBatch(batch, ["other"]), /Invalid code chunk/);
+  assert.throws(() => parseAgentBatch({ ...batch, chunks: [{ ...batch.chunks[0], filePath: "../outside.ts" }] }, ["orders"]), /Invalid code chunk/);
+  assert.throws(() => parseAgentBatch({ ...batch, chunks: [{ ...batch.chunks[0], content: "x".repeat(2401) }] }, ["orders"]), /Invalid code chunk/);
+  assert.throws(() => parseAgentBatch({ ...batch, sequence: -1 }, ["orders"]), /Invalid agent batch/);
 });
