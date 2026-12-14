@@ -17,7 +17,19 @@ export type InvestigationLoop = {
   maxRequests: number;
 };
 
+export function getInvestigationDatabaseRequirementError(nodes: Pick<GraphNode, "nodeType" | "label" | "config">[]): string | null {
+  const insight = nodes.find((node) =>
+    node.nodeType === "code_insight" && (node.config as CodeInsightNodeConfig | undefined)?.investigation?.enabled === true,
+  );
+  if (insight && !nodes.some((node) => node.nodeType === "database")) {
+    return `${insight.label || "Code Insight"}: add a Database node when Investigate with database data is enabled.`;
+  }
+  return null;
+}
+
 export function getInvestigationLoops(nodes: GraphNode[], connections: GraphConnection[]): InvestigationLoop[] {
+  const databaseError = getInvestigationDatabaseRequirementError(nodes);
+  if (databaseError) throw new Error(databaseError);
   for (const node of nodes) {
     if (node.nodeType === "code_insight" && (node.config as CodeInsightNodeConfig | undefined)?.investigation?.enabled !== true &&
         connections.some((edge) => edge.sourceNodeId === node.id &&

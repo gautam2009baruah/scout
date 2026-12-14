@@ -162,6 +162,7 @@ For an automated email, schedule or HTTP-triggered investigation, enable
 **Investigate with database data** on Code Insight. Interactive client-player
 investigations are not supported. Connect its **Needs data** output to a Database node, that node
 to an API Call node, and the API node back to the same Code Insight node.
+Publishing requires a Database node connected to **Needs data**.
 Connect **Finished** and **Needs review** to their respective next steps.
 Choose an active schema on the Database node and set its request-variable path
 to `codeInsight.dataRequest` (or the configured Code Insight output name).

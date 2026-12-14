@@ -3,6 +3,7 @@ import test, { type TestContext } from "node:test";
 import { Pool } from "pg";
 import { getInvestigationLoops } from "../lib/orchestrations/investigation-graph";
 import { OrchestrationEngine } from "../lib/orchestrations/engine";
+import { publishOrchestration } from "../lib/orchestrations/db";
 import type { NodeConfig, NodeType, OrchestrationConnection, OrchestrationExecution, OrchestrationNode } from "../shared/orchestrationTypes";
 
 const nodes = [
@@ -27,6 +28,9 @@ test("investigation graph accepts only the configured bounded loop", () => {
     insightId: "insight", databaseId: "db", apiId: "api", schemaId: "schema",
     resultVariablePath: "apiResult.parsedJson", maxRequests: 2,
   }]);
+  assert.throws(() => getInvestigationLoops(nodes, edges.map((edge) =>
+    edge.sourceHandle === "needs_data" ? { ...edge, targetNodeId: "done" } : edge,
+  )), /connect Needs data to a Database node/);
   assert.throws(() => getInvestigationLoops(nodes, edges.filter((edge) => edge.sourceHandle !== "needs_review")), /connect exactly one needs review/);
   assert.throws(() => getInvestigationLoops(nodes, [...edges, { sourceNodeId: "done", targetNodeId: "insight" }]), /Only configured Code Insight/);
   assert.throws(() => getInvestigationLoops(nodes.map((node) => node.id === "db" ? {
@@ -44,6 +48,31 @@ test("investigation graph accepts only the configured bounded loop", () => {
   assert.throws(() => getInvestigationLoops(nodes.map((node) => node.id === "insight" ? {
     ...node, config: { ...node.config, investigation: { enabled: false } },
   } : node), edges), /remove investigation connections/);
+});
+
+test("publishing requires a Database node when investigation is enabled", async (t) => {
+  const previous = globalThis.scoutPgPool;
+  const pool = new Pool();
+  globalThis.scoutPgPool = pool;
+  t.after(async () => { globalThis.scoutPgPool = previous; await pool.end(); });
+  const now = new Date();
+  t.mock.method(pool, "query", async (sql: string) => {
+    if (sql.includes("FROM orchestrations o")) {
+      return { rows: [{ id: "orchestration", company_id: "company", created_at: now, updated_at: now }] };
+    }
+    if (sql.includes("FROM orchestration_nodes")) {
+      return { rows: [{ id: "insight", node_type: "code_insight", label: "Investigate",
+        config: nodes[0].config, created_at: now, updated_at: now }] };
+    }
+    if (sql.includes("FROM orchestration_connections")) return { rows: [] };
+    throw new Error(`Unexpected query: ${sql}`);
+  });
+  await assert.rejects(publishOrchestration("orchestration", "user"), /add a Database node/);
+});
+
+test("one-shot Code Insight does not require a Database node", () => {
+  const oneShot = [{ ...nodes[0], config: { ...nodes[0].config, investigation: { enabled: false } } }];
+  assert.deepEqual(getInvestigationLoops(oneShot, []), []);
 });
 
 async function runInvestigation(t: TestContext, options: {

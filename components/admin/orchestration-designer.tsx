@@ -55,6 +55,7 @@ import {
 } from "lucide-react";
 import type { NodeType, Orchestration, ManualTriggerConfig, OrchestrationTriggerType } from "@/shared/orchestrationTypes";
 import { TRIGGER_TYPE_LABELS } from "@/shared/orchestrationTypes";
+import { getInvestigationDatabaseRequirementError } from "@/lib/orchestrations/investigation-graph";
 import { NodePropertiesPanel } from "./node-properties-panel";
 import { VersionedEnvironmentReleaseModal } from "./versioned-environment-release-modal";
 import { VersionHistoryModal, formatVersion } from "./version-history-modal";
@@ -1053,6 +1054,16 @@ export function OrchestrationDesigner({ selectedCompanyId, targetApps }: { selec
     const triggerNode = nodes.find(n => (n.data as any).nodeType === 'trigger');
     if (!triggerNode) {
       showToast('Cannot publish: Orchestration must have a Trigger node.', 'error');
+      return;
+    }
+
+    const databaseError = getInvestigationDatabaseRequirementError(nodes.map((node) => ({
+      nodeType: node.data.nodeType,
+      label: node.data.label,
+      config: node.data.config,
+    })));
+    if (databaseError) {
+      showToast(`Cannot publish: ${databaseError}`, 'error');
       return;
     }
 
