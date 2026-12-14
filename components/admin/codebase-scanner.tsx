@@ -2,18 +2,14 @@
 
 import { useCallback, useEffect, useRef, useState } from "react";
 import { FolderOpen, HelpCircle, Loader2, RefreshCw, Trash2, X } from "lucide-react";
-import { isEligibleCodeDirectory, isEligibleCodePath, MAX_FILE_BYTES, MAX_FILES, MAX_TOTAL_BYTES, MAX_UPLOAD_BATCH_BYTES } from "@/lib/codebase/files";
+import { isEligibleCodePath, MAX_FILE_BYTES, MAX_FILES, MAX_TOTAL_BYTES, MAX_UPLOAD_BATCH_BYTES } from "@/lib/codebase/files";
+import { readBrowserFolder, type BrowserDirectoryHandle } from "@/lib/codebase/browser-files";
 import type { ScanMethod, ScanSettings } from "@/lib/codebase/settings";
 import { ModalCloseButton } from "./modal-close-button";
 import { useToast } from "./toast";
 
 type App = { id: string; name: string };
-type DirectoryHandle = {
-  kind: "directory";
-  name: string;
-  values(): AsyncIterableIterator<DirectoryHandle | FileSystemFileHandle>;
-};
-type Folder = { name: string } & ({ files: File[]; handle?: never } | { handle: DirectoryHandle; files?: never });
+type Folder = { name: string } & ({ files: File[]; handle?: never } | { handle: BrowserDirectoryHandle; files?: never });
 type ScannedFolder = { id: string; name: string; folderName: string; method: ScanMethod; fileCount: number; chunkCount: number; scannedAt: string };
 type IndexInfo = {
   sources: string[];
@@ -180,7 +176,7 @@ export function CodebaseScanner({ targetApps }: { targetApps: App[] }) {
   async function selectLocalFolder(rescan: ScannedFolder | null = null) {
     setError("");
     setMessage("");
-    const browser: Window & { showDirectoryPicker?: (options: { mode: "read" }) => Promise<DirectoryHandle> } = window;
+    const browser: Window & { showDirectoryPicker?: (options: { mode: "read" }) => Promise<BrowserDirectoryHandle> } = window;
     if (!browser.showDirectoryPicker) {
       rescanSelection.current = rescan;
       folderInput.current?.click();
@@ -244,17 +240,9 @@ export function CodebaseScanner({ targetApps }: { targetApps: App[] }) {
         }
         files.push({ file, sourceName, filePath });
       }
-      async function readDirectory(handle: DirectoryHandle, sourceName: string, prefix = "") {
-        for await (const entry of handle.values()) {
-          const path = `${prefix}${entry.name}`;
-          if (entry.kind === "directory") {
-            if (isEligibleCodeDirectory(path)) await readDirectory(entry, sourceName, `${path}/`);
-          } else if (isEligibleCodePath(path)) {
-            addFile(await entry.getFile(), sourceName, path);
-          }
-        }
+      if (folder.handle) {
+        for await (const { file, filePath } of readBrowserFolder(folder.handle)) addFile(file, sourceName, filePath);
       }
-      if (folder.handle) await readDirectory(folder.handle, sourceName);
       else for (const file of folder.files) addFile(file, sourceName, file.webkitRelativePath.slice(folder.name.length + 1));
       if (!files.length) throw new Error(`${folder.name}: this folder contains no supported source files.`);
       await saveSettings();

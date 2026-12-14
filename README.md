@@ -130,6 +130,9 @@ other browsers may show an "Upload" confirmation that only grants local access.
 Supported files are uploaded in batches; keep the page open until upload finishes.
 Upload progress counts files received in completed batches, and a loading
 indicator remains visible while each batch is being sent.
+If preparation reports an unreadable file or folder, check that it still exists
+and that any links point to existing locations, then reselect the folder and retry.
+The scan stops rather than silently omitting the unreadable content.
 
 The saved list appears below all scanning tabs and shows the friendly name,
 selected folder name, scan method, file count and last scan. Browsers do not disclose the

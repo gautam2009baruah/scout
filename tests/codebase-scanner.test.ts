@@ -11,6 +11,7 @@ import { getScanSettings, saveScanSettings, parseScanSettings, normalizeScoutUrl
 import { parseAgentBatch } from "../lib/codebase/agent-protocol";
 import { deleteCodebase } from "../lib/codebase/jobs";
 import { readCodeFolder } from "../lib/codebase/source-reader";
+import { readBrowserFolder, type BrowserDirectoryHandle } from "../lib/codebase/browser-files";
 
 test("only supported paths outside hidden, generated and secret locations are indexed", () => {
   for (const path of ["src/orders.ts", "api/handler.py", "docs/guide.md"]) assert.equal(isEligibleCodePath(path), true, path);
@@ -25,6 +26,60 @@ test("browser directory traversal skips dependency and hidden trees without excl
   for (const directory of ["node_modules", "src/dist", ".git", "src/.cache", "../src"]) {
     assert.equal(isEligibleCodeDirectory(directory), false, directory);
   }
+});
+
+test("browser folder preparation collects supported files from eligible directories", async () => {
+  const source: BrowserDirectoryHandle = {
+    kind: "directory", name: "src",
+    async *values() {
+      yield { kind: "file", name: "app.ts", getFile: async () => new File(["code"], "app.ts") };
+      yield { kind: "file", name: "image.png", getFile: async () => { throw new Error("Unsupported file read"); } };
+    },
+  };
+  const dependencies: BrowserDirectoryHandle = {
+    kind: "directory", name: "node_modules",
+    async *values() { throw new Error("Excluded directory read"); },
+  };
+  const root: BrowserDirectoryHandle = {
+    kind: "directory", name: "project",
+    async *values() { yield source; yield dependencies; },
+  };
+  const files = [];
+  for await (const file of readBrowserFolder(root)) files.push(file.filePath);
+  assert.deepEqual(files, ["src/app.ts"]);
+});
+
+test("browser folder preparation identifies missing files without skipping them", async () => {
+  const missing = new DOMException("File not found", "NotFoundError");
+  const source: BrowserDirectoryHandle = {
+    kind: "directory", name: "src",
+    async *values() {
+      yield { kind: "file", name: "missing.ts", getFile: async () => { throw missing; } };
+    },
+  };
+  const root: BrowserDirectoryHandle = {
+    kind: "directory", name: "project",
+    async *values() { yield source; },
+  };
+  await assert.rejects(async () => { for await (const file of readBrowserFolder(root)) void file; }, /Cannot read file "project\/src\/missing\.ts"/);
+});
+
+test("browser folder preparation identifies missing directories and preserves other errors", async () => {
+  const missing: BrowserDirectoryHandle = {
+    kind: "directory", name: "src",
+    async *values() { throw new DOMException("Folder not found", "NotFoundError"); },
+  };
+  const root: BrowserDirectoryHandle = {
+    kind: "directory", name: "project",
+    async *values() { yield missing; },
+  };
+  await assert.rejects(async () => { for await (const file of readBrowserFolder(root)) void file; }, /Cannot read folder "project\/src\/"/);
+  const denied = new DOMException("Permission denied", "NotAllowedError");
+  const inaccessible: BrowserDirectoryHandle = {
+    kind: "directory", name: "project",
+    async *values() { yield { kind: "file", name: "app.ts", getFile: async () => { throw denied; } }; },
+  };
+  await assert.rejects(async () => { for await (const file of readBrowserFolder(inaccessible)) void file; }, (error) => error === denied);
 });
 
 test("chunks preserve line numbers and split long lines without losing content", () => {
