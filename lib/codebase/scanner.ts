@@ -19,6 +19,8 @@ type ScanJob = {
   lease_token: string;
   method: string;
   uploaded_files: number;
+  source_label: string | null;
+  folder_name: string | null;
 };
 type SourceFile = { sourceName: string; filePath: string; data: Uint8Array };
 
@@ -56,7 +58,8 @@ export async function claimScanJob(): Promise<ScanJob | null> {
            ORDER BY created_at LIMIT 1 FOR UPDATE SKIP LOCKED
          )
          RETURNING id, (SELECT company_id FROM company_target_applications WHERE id = codebase_scan_jobs.target_app_id) AS company_id,
-                   target_app_id, requested_by, initial_revision, local_sources, shared_folders, lease_token, method, uploaded_files`,
+                   target_app_id, requested_by, initial_revision, local_sources, shared_folders, lease_token, method, uploaded_files,
+                   source_label, folder_name`,
         [randomUUID()]
       );
       const job = result.rows[0];
@@ -109,6 +112,9 @@ async function markFileProcessed(job: ScanJob) {
 }
 
 export async function processScanJob(job: ScanJob) {
+  if (!job.source_label || !job.folder_name) {
+    throw new Error("This scan method is not available for per-codebase indexing.");
+  }
   const provider = await getEmbeddingProvider(job.company_id, job.target_app_id, undefined, { strict: true });
   let fileCount = 0;
   let byteCount = 0;
@@ -200,20 +206,43 @@ export async function processScanJob(job: ScanJob) {
       );
       if (!lease.rowCount) throw new Error("Scan was cancelled or its worker lease expired.");
       await client.query("SELECT pg_advisory_xact_lock(hashtextextended($1, 0))", [`${job.company_id}:${job.target_app_id}`]);
-      const current = await client.query<{ revision: string }>(
-        "SELECT revision FROM codebase_indexes WHERE target_app_id = $1", [job.target_app_id]
+      const current = await client.query<{ revision: string; embedding_provider: string; embedding_model: string; embedding_dimension: number }>(
+        `SELECT revision, embedding_provider, embedding_model, embedding_dimension
+         FROM codebase_indexes WHERE target_app_id = $1`, [job.target_app_id]
       );
       if ((current.rows[0]?.revision ?? null) !== job.initial_revision) throw new Error("The index changed during the scan. Start a new scan.");
-      await client.query("DELETE FROM codebase_indexes WHERE target_app_id = $1", [job.target_app_id]);
+      const existing = current.rows[0];
+      if (existing && (existing.embedding_provider !== provider.provider || existing.embedding_model !== provider.model ||
+          existing.embedding_dimension !== provider.dimensions)) {
+        const otherSources = await client.query(
+          "SELECT id FROM codebase_sources WHERE target_app_id = $1 AND lower(name) <> lower($2) LIMIT 1",
+          [job.target_app_id, job.source_label]
+        );
+        if (otherSources.rowCount) throw new Error("The embedding configuration changed. Delete the other indexed codebases before scanning with the new configuration.");
+      }
+      const source = await client.query<{ id: string }>(
+        `INSERT INTO codebase_sources (target_app_id, name, folder_name, file_count, chunk_count)
+         VALUES ($1,$2,$3,$4,$5)
+         ON CONFLICT (target_app_id, lower(name)) DO UPDATE SET name = EXCLUDED.name, folder_name = EXCLUDED.folder_name,
+           file_count = EXCLUDED.file_count, chunk_count = EXCLUDED.chunk_count, scanned_at = now()
+         RETURNING id`,
+        [job.target_app_id, job.source_label, job.folder_name, fileCount, chunkCount]
+      );
+      await client.query("DELETE FROM codebase_chunks WHERE target_app_id = $1 AND source_id = $2", [job.target_app_id, source.rows[0].id]);
       await client.query(
         `INSERT INTO codebase_indexes (target_app_id, source_names, file_count, chunk_count, embedding_provider, embedding_model, embedding_dimension, scanned_by)
-         VALUES ($1,$2::jsonb,$3,$4,$5,$6,$7,$8)`,
-        [job.target_app_id, JSON.stringify(sources), fileCount, chunkCount, provider.provider, provider.model, provider.dimensions, job.requested_by]
+         SELECT $1, jsonb_agg(name ORDER BY name), SUM(file_count)::integer, SUM(chunk_count)::integer, $2, $3, $4, $5
+         FROM codebase_sources WHERE target_app_id = $1
+         ON CONFLICT (target_app_id) DO UPDATE SET revision = gen_random_uuid(), source_names = EXCLUDED.source_names,
+           file_count = EXCLUDED.file_count, chunk_count = EXCLUDED.chunk_count, embedding_provider = EXCLUDED.embedding_provider,
+           embedding_model = EXCLUDED.embedding_model, embedding_dimension = EXCLUDED.embedding_dimension,
+           scanned_by = EXCLUDED.scanned_by, scanned_at = now()`,
+        [job.target_app_id, provider.provider, provider.model, provider.dimensions, job.requested_by]
       );
       await client.query(
-        `INSERT INTO codebase_chunks (target_app_id, source_name, file_path, start_line, end_line, content, embedding)
-         SELECT $2, source_name, file_path, start_line, end_line, content, embedding FROM codebase_scan_chunks WHERE job_id = $1`,
-        [job.id, job.target_app_id]
+        `INSERT INTO codebase_chunks (target_app_id, source_id, source_name, file_path, start_line, end_line, content, embedding)
+         SELECT $2, $3, source_name, file_path, start_line, end_line, content, embedding FROM codebase_scan_chunks WHERE job_id = $1`,
+        [job.id, job.target_app_id, source.rows[0].id]
       );
       await client.query("DELETE FROM codebase_scan_files WHERE job_id = $1", [job.id]);
       await client.query("DELETE FROM codebase_scan_chunks WHERE job_id = $1", [job.id]);

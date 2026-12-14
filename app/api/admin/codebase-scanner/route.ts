@@ -3,7 +3,7 @@ import { getCurrentAdminSession } from "@/lib/admin/session";
 import { hasModuleAccess, MODULE_KEYS } from "@/lib/admin/permissions";
 import { getPool } from "@/lib/db/pool";
 import { assertAppAccess } from "@/lib/codebase/scanner";
-import { cancelScanJob, createScanJob, queueScanJob } from "@/lib/codebase/jobs";
+import { cancelScanJob, createBrowserScanJob, deleteCodebase, queueScanJob } from "@/lib/codebase/jobs";
 import { approvedShareRoots, getScanSettings, parseScanSettings, saveScanSettings } from "@/lib/codebase/settings";
 import { createAgentConfig } from "@/lib/codebase/agent";
 import { availableAgentDownloads } from "@/lib/codebase/agent-downloads";
@@ -31,17 +31,10 @@ export async function GET(request: Request) {
                 i.embedding_provider AS "embeddingProvider", i.embedding_model AS "embeddingModel", i.scanned_at AS "scannedAt",
                 (
                   SELECT jsonb_agg(jsonb_build_object(
-                    'name', source.name,
-                    'fileCount', COALESCE(counts.file_count, 0),
-                    'chunkCount', COALESCE(counts.chunk_count, 0),
-                    'scannedAt', i.scanned_at
-                  ) ORDER BY source.position)
-                  FROM jsonb_array_elements_text(i.source_names) WITH ORDINALITY AS source(name, position)
-                  LEFT JOIN (
-                    SELECT source_name, COUNT(DISTINCT file_path)::integer AS file_count, COUNT(*)::integer AS chunk_count
-                    FROM codebase_chunks WHERE target_app_id = $2
-                    GROUP BY source_name
-                  ) counts ON counts.source_name = source.name
+                    'id', source.id, 'name', source.name, 'folderName', source.folder_name,
+                    'fileCount', source.file_count, 'chunkCount', source.chunk_count, 'scannedAt', source.scanned_at
+                  ) ORDER BY lower(source.name), source.id)
+                  FROM codebase_sources source WHERE source.target_app_id = i.target_app_id
                 ) AS folders
          FROM codebase_indexes i JOIN company_target_applications app ON app.id = i.target_app_id
          WHERE app.company_id = $1 AND i.target_app_id = $2 AND app.deleted_at IS NULL`,
@@ -97,15 +90,16 @@ export async function POST(request: Request) {
       });
     }
     if (body.action === "create") {
-      if (!("localSources" in body) || !Array.isArray(body.localSources) || body.localSources.some((value) => typeof value !== "string") ||
-          !("sharedFolders" in body) || !Array.isArray(body.sharedFolders) || body.sharedFolders.some((value) => typeof value !== "string")) {
-        throw new Error("Invalid folder selection.");
-      }
+      if (!("name" in body) || typeof body.name !== "string" || !("folderName" in body) || typeof body.folderName !== "string") throw new Error("Enter a codebase name and select a folder.");
       const settings = await getScanSettings(auth.session.user.tenantId, body.targetAppId);
-      if (settings.method === "agent") throw new Error("Use a downloaded configuration to run the local agent.");
-      const directFolders = settings.method === "direct" ? settings.directFolders : [];
-      const jobId = await createScanJob(auth.session, body.targetAppId, settings.method === "upload" ? body.localSources : [], directFolders, settings.method);
+      if (settings.method !== "upload") throw new Error("Select the browser upload method.");
+      const jobId = await createBrowserScanJob(auth.session, body.targetAppId, body.name, body.folderName);
       return NextResponse.json({ jobId }, { status: 201 });
+    }
+    if (body.action === "delete-codebase") {
+      if (!("sourceId" in body) || typeof body.sourceId !== "string") throw new Error("Select a codebase to delete.");
+      await deleteCodebase(auth.session, body.targetAppId, body.sourceId);
+      return NextResponse.json({ success: true });
     }
     if (!("jobId" in body) || typeof body.jobId !== "string") throw new Error("A scan job is required.");
     if (body.action === "queue") await queueScanJob(auth.session, body.jobId, body.targetAppId);

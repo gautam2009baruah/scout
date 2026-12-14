@@ -123,38 +123,35 @@ Retrieval behavior highlights:
 
 After running `npm run db:migrate`, grant the Codebase Scanner module to the
 appropriate roles or users. In Administration > Codebase Scanner, select a
-target app and choose one of the three methods. Scan and Rescan automatically
-save settings; generating an agent configuration also saves its settings:
+target app and use **Browser upload**. Enter a unique, case-insensitive
+codebase name, select one folder and click Scan. Selection alone does not
+upload files. Chrome and Edge on HTTPS or localhost use a directory picker;
+other browsers may show an "Upload" confirmation that only grants local access.
+Supported files are uploaded in batches; keep the page open until upload finishes.
 
-- **Direct folder / network share:** a company admin saves project folder
-  paths inside server-approved roots. The web app validates these paths;
-  the worker reads them directly. Both processes must see the same paths.
-  Complete source files are not uploaded or persisted.
-- **Local scanner agent:** enter the Scout HTTPS origin and absolute folder
-  paths on the agent machine. Download the matching standalone executable and
-  generate a scan configuration. Run the executable with `--config
-  scout-agent-config.json`. The executable bundles Node.js, so end users need
-  no runtime installation. Only source chunks and metadata are sent to Scout.
-- **Browser upload:** select local folders one at a time. Selection alone
-  does not upload files; click Scan or Rescan to upload and queue scanning.
-  Chrome and Edge on HTTPS or localhost use a directory picker; folder contents
-  are read only after Scan. Other browsers fall back to a file picker whose
-  built-in "Upload" confirmation only grants local file access, not a transfer.
-  Supported source files are uploaded in batches. Reselect them for each rescan. Keep the page
-  open until upload finishes.
+The saved list shows the friendly name, selected folder name, file count, chunk
+count and last scan. Browsers do not disclose the full local path. To rescan,
+click the row's rescan icon and select the original folder again; uploading
+starts after selection. Scanning under an existing name also replaces that
+codebase after confirmation. A successful rescan replaces only that codebase;
+failed or cancelled scans preserve it and all other codebases. The delete icon
+removes that codebase, its chunks, embeddings and related scan jobs.
+Because browsers hide parent paths, Scout cannot distinguish two folders with
+the same name; verify the selected folder carefully before rescanning.
 
-After a successful scan, **Scanned codebases** lists every folder in the target
-app's saved index with its indexed file count, chunk count and last-scanned time.
-Per-folder file counts include files with searchable chunks, excluding empty or
-whitespace-only files. The list persists across page reloads and remains unchanged
-if a replacement scan fails or is cancelled.
+Direct folder and local agent scans are temporarily unavailable while they are
+updated for per-codebase indexing. Their configuration guidance below is retained
+for future use; neither method can currently start a scan.
 
 Codebase indexes, chunks, scan jobs and scan settings are scoped by
 `target_app_id`; company ownership is resolved through
 `company_target_applications`. Migration `085_codebase_target_app_scope.sql`
 removes the redundant company columns from existing installations without
-discarding scan data. Stop the web app and codebase worker, run migrations,
-then restart both with the updated code.
+discarding scan data. **Migration 086 deletes all previous codebase indexes,
+chunks and scan jobs**, as they lack reliable individual folder identities.
+Scanner settings are retained. Back up any data you need before migrating.
+Stop the web app and codebase worker, run migrations, then restart both with
+the updated code.
 
 Direct folders must be accessible to Scout and explicitly allowlisted per
 company via `CODEBASE_SCANNER_SHARE_ROOTS`, a JSON object mapping company IDs
@@ -218,16 +215,16 @@ Start `npm run jobs:codebase` as a persistent background process on a machine
 with the same Scout environment configuration and access to the database,
 configured embedding provider, and allowed network shares. Install the
 project's development dependencies as well: the worker uses `tsx` at runtime.
-The worker processes all three methods and continues after the page is closed.
+The worker processes queued browser scans and continues after the page is closed.
 If the worker stops, another worker can resume a stale job after 30 minutes;
 an interrupted upload must be cancelled and started again.
 
 Each scan is limited to 50,000 supported files, 512 MB of source text, 1 MB per file
 and 250,000 chunks. Local uploads and intermediate chunks are temporarily
 stored in PostgreSQL and removed when the job completes, fails or is
-cancelled. A successful rescan replaces the entire index for that target app,
-including folders not selected this time; a failed scan preserves the previous
-index. Changing the embedding provider or model requires a rescan. The page's
+cancelled. Codebases for one target app must use the same embedding provider,
+model and dimensions. If that configuration changes, delete the other indexed
+codebases before scanning with the new configuration, then add them again. The page's
 question feature is a bounded retrieval test, not a complete autonomous
 investigation or an orchestration node.
 

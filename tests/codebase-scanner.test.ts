@@ -4,9 +4,10 @@ import test from "node:test";
 import { Pool } from "pg";
 import type { AdminSession } from "../lib/admin/auth";
 import { chunkCode, isEligibleCodeDirectory, isEligibleCodePath } from "../lib/codebase/files";
-import { isWithin, validateVector } from "../lib/codebase/scanner";
+import { isWithin, processScanJob, validateVector } from "../lib/codebase/scanner";
 import { getScanSettings, saveScanSettings, parseScanSettings, normalizeScoutUrl } from "../lib/codebase/settings";
 import { parseAgentBatch } from "../lib/codebase/agent-protocol";
+import { deleteCodebase } from "../lib/codebase/jobs";
 
 test("only supported paths outside hidden, generated and secret locations are indexed", () => {
   for (const path of ["src/orders.ts", "api/handler.py", "docs/guide.md"]) assert.equal(isEligibleCodePath(path), true, path);
@@ -41,6 +42,98 @@ test("invalid or zero embeddings are rejected instead of indexed", () => {
   assert.throws(() => validateVector([0, 0], 2), /invalid vector/);
   assert.throws(() => validateVector([1], 2), /invalid vector/);
   assert.throws(() => validateVector([1, Number.NaN], 2), /invalid vector/);
+});
+
+test("rescanning replaces only the named codebase and rejects mixed embedding configurations", async (t) => {
+  const previousPool = globalThis.scoutPgPool;
+  const pool = new Pool();
+  globalThis.scoutPgPool = pool;
+  t.after(async () => { globalThis.scoutPgPool = previousPool; await pool.end(); });
+  let mismatchedModel = false;
+  const operations: Array<{ sql: string; values: unknown[] }> = [];
+  t.mock.method(globalThis, "fetch", async () =>
+    new Response(JSON.stringify({ embeddings: [[0.5, 0.5]] }), { status: 200, headers: { "Content-Type": "application/json" } })
+  );
+  t.mock.method(pool, "query", async (sql: string, values: unknown[] = []) => {
+    if (sql.includes("FROM ai_embedding_provider_configs")) return { rows: [{ provider: "local_bge", model: "model", dimension: 2, endpoint: "http://localhost/test" }] };
+    if (sql.includes("FROM ai_llm_provider_configs")) return { rows: [] };
+    if (sql.includes("FROM codebase_scan_files")) return {
+      rows: values[1] === "0" ? [{ id: "1", source_name: "Orders", file_path: "app.ts", content: Buffer.from("export const active = true;") }] : [],
+    };
+    if (sql.includes("UPDATE codebase_scan_jobs SET processed_files")) return { rowCount: 1, rows: [] };
+    throw new Error(`Unexpected pool query: ${sql}`);
+  });
+  const client = {
+    query: async (sql: string, values: unknown[] = []) => {
+      operations.push({ sql, values });
+      if (sql.includes("SELECT revision, embedding_provider")) return {
+        rows: [{ revision: "revision", embedding_provider: "local_bge", embedding_model: mismatchedModel ? "other-model" : "model", embedding_dimension: 2 }], rowCount: 1,
+      };
+      if (sql.includes("SELECT id FROM codebase_sources")) return { rows: [{ id: "other-source" }], rowCount: 1 };
+      if (sql.includes("INSERT INTO codebase_sources")) return { rows: [{ id: "orders-source" }], rowCount: 1 };
+      if (sql.includes("RETURNING id") || sql.includes("SELECT id FROM codebase_scan_jobs")) return { rows: [{ id: "job" }], rowCount: 1 };
+      return { rows: [], rowCount: 1 };
+    },
+    release: () => {},
+  };
+  t.mock.method(pool, "connect", async () => client);
+  const job = {
+    id: "job", company_id: "company", target_app_id: "app", requested_by: "user", initial_revision: "revision",
+    local_sources: ["Orders"], shared_folders: [], lease_token: "lease", method: "upload", uploaded_files: 1,
+    source_label: "Orders", folder_name: "orders",
+  };
+  await processScanJob(job);
+  const deleted = operations.filter(({ sql }) => sql.startsWith("DELETE FROM codebase_chunks"));
+  assert.equal(deleted.length, 1);
+  assert.match(deleted[0].sql, /target_app_id = \$1 AND source_id = \$2/);
+  assert.deepEqual(deleted[0].values, ["app", "orders-source"]);
+  assert.equal(operations.some(({ sql }) => sql.startsWith("DELETE FROM codebase_indexes")), false);
+  assert.ok(operations.some(({ sql }) => sql.startsWith("INSERT INTO codebase_chunks")));
+
+  operations.length = 0;
+  mismatchedModel = true;
+  await assert.rejects(processScanJob(job), /embedding configuration changed/i);
+  assert.ok(operations.some(({ sql }) => sql === "ROLLBACK"));
+  assert.equal(operations.some(({ sql }) => sql.startsWith("DELETE FROM codebase_chunks")), false);
+});
+
+test("deletion is scoped to the selected codebase and is blocked during an active scan", async (t) => {
+  const previousPool = globalThis.scoutPgPool;
+  const pool = new Pool();
+  globalThis.scoutPgPool = pool;
+  t.after(async () => { globalThis.scoutPgPool = previousPool; await pool.end(); });
+  const now = new Date();
+  t.mock.method(pool, "query", async () => ({ rows: [{ id: "app", company_id: "company", company_name: "Company", name: "App", created_at: now, updated_at: now }] }));
+  const operations: Array<{ sql: string; values: unknown[] }> = [];
+  let active = true;
+  const client = {
+    query: async (sql: string, values: unknown[] = []) => {
+      operations.push({ sql, values });
+      if (sql.includes("SELECT id FROM codebase_scan_jobs")) return { rows: active ? [{ id: "job" }] : [], rowCount: active ? 1 : 0 };
+      if (sql.includes("DELETE FROM codebase_sources")) return { rows: [{ name: "Orders" }], rowCount: 1 };
+      return { rows: [], rowCount: 1 };
+    },
+    release: () => {},
+  };
+  t.mock.method(pool, "connect", async () => client);
+  const session: AdminSession = {
+    user: { id: "user", tenantId: "company", name: "Test", email: "", roleId: "admin", isAdminRole: true, isActive: true, mustChangePassword: false },
+    tenant: { tenantId: "company", slug: "company", name: "Company" }, modules: [], availableCompanies: [], expiresAt: now,
+  };
+  await assert.rejects(deleteCodebase(session, "app", "orders-id"), /active scan/);
+  assert.ok(operations.some(({ sql }) => sql === "ROLLBACK"));
+  assert.equal(operations.some(({ sql }) => sql.includes("DELETE FROM codebase_sources")), false);
+  operations.length = 0;
+  active = false;
+  await deleteCodebase(session, "app", "orders-id");
+  const deletion = operations.find(({ sql }) => sql.includes("DELETE FROM codebase_sources"));
+  assert.ok(deletion);
+  assert.match(deletion.sql, /s\.id = \$1 AND s\.target_app_id = \$2/);
+  assert.match(deletion.sql, /app\.company_id = \$3/);
+  assert.deepEqual(deletion.values, ["orders-id", "app", "company"]);
+  const jobs = operations.find(({ sql }) => sql.startsWith("DELETE FROM codebase_scan_jobs"));
+  assert.deepEqual(jobs?.values, ["app", "Orders"]);
+  assert.ok(operations.some(({ sql }) => sql === "COMMIT"));
 });
 
 test("network share access cannot escape an allowed root or use a sibling prefix", () => {
