@@ -147,9 +147,19 @@ chunks; answers may be incomplete, so verify their cited sources.
 Because browsers hide parent paths, Scout cannot distinguish two folders with
 the same name; verify the selected folder carefully before rescanning.
 
-Direct folder and local agent scans are temporarily unavailable while they are
-updated for per-codebase indexing. Their configuration guidance below is retained
-for future use; neither method can currently start a scan.
+For **Direct folder / network share**, a company administrator enters a unique
+codebase name and one absolute folder path, then clicks Scan. The Scout web
+process and scan worker must both be able to access the path. The path is not
+scanned until Scan is clicked; it is recorded with the codebase after a
+successful scan. The list shows the resolved full path. Scanning the same
+resolved path again rescans the existing codebase under its original name.
+The row's rescan icon also queues a scan using its saved path; users with access
+to the target app can rescan an existing direct codebase. A failed or cancelled
+rescan preserves the previous index.
+
+The local scanner agent remains temporarily unavailable while it is updated
+for per-codebase indexing. Its configuration guidance below is retained for
+future use.
 
 Codebase indexes, chunks, scan jobs and scan settings are scoped by
 `target_app_id`; company ownership is resolved through
@@ -188,6 +198,9 @@ these filters cannot guarantee that code contains no secrets. Review the
 selected folders before scanning.
 
 ### Standalone agent downloads
+
+The local-agent scanning method is currently unavailable; the following
+installation steps apply when it is re-enabled.
 
 Run `npm run codebase-agent:build` on **Windows x64** to produce the `.exe`,
 and run the same command on **Linux x64** to produce the Linux executable.

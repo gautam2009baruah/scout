@@ -119,8 +119,6 @@ export async function processScanJob(job: ScanJob) {
   let fileCount = 0;
   let byteCount = 0;
   let chunkCount = 0;
-  const sources = [...job.local_sources];
-  const sourceNames = new Set(sources.map((source) => source.toLowerCase()));
   let pending: CodeChunk[] = [];
   async function flushChunks() {
     if (!pending.length) return;
@@ -181,17 +179,15 @@ export async function processScanJob(job: ScanJob) {
     afterId = file.id;
     await processFile({ sourceName: file.source_name, filePath: file.file_path, data: file.content });
   }
-  for (const folder of job.shared_folders) {
-    let folderName = "";
-    for await (const file of readSharedFolder(folder, job.company_id)) {
-      if (!folderName) {
-        folderName = file.sourceName;
-        if (sourceNames.has(folderName.toLowerCase())) throw new Error("Selected folders must have distinct names.");
-        sourceNames.add(folderName.toLowerCase());
-        sources.push(folderName);
-      }
-      await processFile(file);
+  if (job.method === "direct") {
+    if (job.local_sources.length || job.shared_folders.length !== 1 || job.shared_folders[0] !== job.folder_name) {
+      throw new Error("A direct scan must identify one worker-accessible folder.");
     }
+    for await (const file of readSharedFolder(job.shared_folders[0], job.company_id)) {
+      await processFile({ ...file, sourceName: job.source_label });
+    }
+  } else if (job.shared_folders.length) {
+    throw new Error("Unexpected direct folders in this scan.");
   }
   if (!chunkCount) throw new Error("No non-empty supported source code was found.");
   await flushChunks();
@@ -212,6 +208,17 @@ export async function processScanJob(job: ScanJob) {
       );
       if ((current.rows[0]?.revision ?? null) !== job.initial_revision) throw new Error("The index changed during the scan. Start a new scan.");
       const existing = current.rows[0];
+      const namedSource = await client.query<{ method: string; folder_name: string }>(
+        "SELECT method, folder_name FROM codebase_sources WHERE target_app_id = $1 AND lower(name) = lower($2)",
+        [job.target_app_id, job.source_label]
+      );
+      const previousSource = namedSource.rows[0];
+      const sameDirectFolder = previousSource && (process.platform === "win32"
+        ? previousSource.folder_name.toLowerCase() === job.folder_name.toLowerCase()
+        : previousSource.folder_name === job.folder_name);
+      if (previousSource && (previousSource.method !== job.method || (job.method === "direct" && !sameDirectFolder))) {
+        throw new Error("This codebase name belongs to another folder or scan method. Choose a unique name.");
+      }
       if (existing && (existing.embedding_provider !== provider.provider || existing.embedding_model !== provider.model ||
           existing.embedding_dimension !== provider.dimensions)) {
         const otherSources = await client.query(

@@ -50,6 +50,13 @@ export async function createBrowserScanJob(session: AdminSession, targetAppId: s
   if (!validSourceName(name) || !validSourceName(folderName)) {
     throw new Error("Enter a valid codebase name and select a named folder.");
   }
+  const existing = await getPool().query<{ method: ScanMethod }>(
+    "SELECT method FROM codebase_sources WHERE target_app_id = $1 AND lower(name) = lower($2)",
+    [targetAppId, name]
+  );
+  if (existing.rows[0] && existing.rows[0].method !== "upload") {
+    throw new Error("This name belongs to a codebase scanned using another method. Choose a unique name.");
+  }
   const result = await getPool().query<{ id: string }>(
     `INSERT INTO codebase_scan_jobs
        (target_app_id, requested_by, status, initial_revision, local_sources, shared_folders, method, source_label, folder_name)
@@ -63,6 +70,84 @@ export async function createBrowserScanJob(session: AdminSession, targetAppId: s
   );
   if (!result.rows.length) throw new Error("Another scan is already active or the target application is unavailable.");
   return result.rows[0].id;
+}
+
+export async function createDirectScanJob(
+  session: AdminSession,
+  targetAppId: string,
+  request: { name: string; folder: string } | { sourceId: string },
+) {
+  await assertAppAccess(session, targetAppId);
+  if ("name" in request && !session.user.isAdminRole) {
+    throw new Error("A company administrator must configure new direct folders.");
+  }
+  if ("name" in request && (!validSourceName(request.name.trim()) || !request.folder.trim() || request.folder.length > 4096)) {
+    throw new Error("Enter a valid codebase name and an absolute folder path.");
+  }
+  const client = await getPool().connect();
+  try {
+    await client.query("BEGIN");
+    try {
+      await client.query("SELECT pg_advisory_xact_lock(hashtextextended($1, 0))", [`${session.user.tenantId}:${targetAppId}`]);
+      const active = await client.query(
+        "SELECT id FROM codebase_scan_jobs WHERE target_app_id = $1 AND status IN ('uploading', 'queued', 'scanning') LIMIT 1",
+        [targetAppId]
+      );
+      if (active.rowCount) throw new Error("Another scan is already active for this application.");
+      let name: string;
+      let folder: string;
+      let isRescan = false;
+      if ("sourceId" in request) {
+        const source = await client.query<{ name: string; folder_name: string }>(
+          `SELECT s.name, s.folder_name FROM codebase_sources s
+           JOIN company_target_applications app ON app.id = s.target_app_id
+           WHERE s.id = $1 AND s.target_app_id = $2 AND app.company_id = $3
+             AND app.deleted_at IS NULL AND s.method = 'direct'`,
+          [request.sourceId, targetAppId, session.user.tenantId]
+        );
+        if (!source.rows[0]) throw new Error("Direct codebase is unavailable.");
+        name = source.rows[0].name;
+        [folder] = await validateDirectFolders(session.user.tenantId, [source.rows[0].folder_name]);
+        isRescan = true;
+      } else {
+        name = request.name.trim();
+        [folder] = await validateDirectFolders(session.user.tenantId, [request.folder.trim()]);
+        const sources = await client.query<{ name: string; folder_name: string; method: ScanMethod }>(
+          `SELECT name, folder_name, method FROM codebase_sources
+           WHERE target_app_id = $1 AND (lower(name) = lower($2) OR
+             (method = 'direct' AND (folder_name = $3 OR ($4::boolean AND lower(folder_name) = lower($3)))))`,
+          [targetAppId, name, folder, process.platform === "win32"]
+        );
+        const sameFolder = sources.rows.find((source) => source.method === "direct" &&
+          (process.platform === "win32" ? source.folder_name.toLowerCase() === folder.toLowerCase() : source.folder_name === folder));
+        if (sameFolder) {
+          name = sameFolder.name;
+          isRescan = true;
+        } else if (sources.rows.length) {
+          throw new Error("This codebase name is already in use. Choose a unique name.");
+        }
+      }
+      const result = await client.query<{ id: string }>(
+        `INSERT INTO codebase_scan_jobs
+           (target_app_id, requested_by, status, initial_revision, local_sources, shared_folders, method, source_label, folder_name)
+         SELECT $2, $3, 'queued', (SELECT revision FROM codebase_indexes WHERE target_app_id = $2),
+           '[]'::jsonb, jsonb_build_array($5::text), 'direct', $4, $5
+         FROM company_target_applications app
+         WHERE app.id = $2 AND app.company_id = $1 AND app.deleted_at IS NULL
+         ON CONFLICT (target_app_id) WHERE status IN ('uploading', 'queued', 'scanning') DO NOTHING
+         RETURNING id`,
+        [session.user.tenantId, targetAppId, session.user.id, name, folder]
+      );
+      if (!result.rows[0]) throw new Error("Another scan is already active or the target application is unavailable.");
+      await client.query("COMMIT");
+      return { jobId: result.rows[0].id, name, isRescan };
+    } catch (error) {
+      await client.query("ROLLBACK");
+      throw error;
+    }
+  } finally {
+    client.release();
+  }
 }
 
 export async function deleteCodebase(session: AdminSession, targetAppId: string, sourceId: string) {
@@ -85,7 +170,7 @@ export async function deleteCodebase(session: AdminSession, targetAppId: string,
       );
       if (!source.rowCount) throw new Error("Codebase is unavailable.");
       await client.query(
-        "DELETE FROM codebase_scan_jobs WHERE target_app_id = $1 AND method = 'upload' AND lower(source_label) = lower($2)",
+        "DELETE FROM codebase_scan_jobs WHERE target_app_id = $1 AND lower(source_label) = lower($2)",
         [targetAppId, source.rows[0].name]
       );
       await client.query(

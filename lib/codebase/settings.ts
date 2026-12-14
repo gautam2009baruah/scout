@@ -25,12 +25,15 @@ export function approvedShareRoots(companyId: string): string[] {
 export async function validateDirectFolders(companyId: string, folders: string[]) {
   const roots = await Promise.all(approvedShareRoots(companyId).map((root) => realpath(root)));
   if (!roots.length && folders.length) throw new Error("Ask the server administrator to configure approved share roots for this company first.");
+  const resolvedFolders: string[] = [];
   for (const folder of folders) {
     if (!path.isAbsolute(folder)) throw new Error("Direct folder paths must be absolute paths on the Scout worker machine.");
     const resolved = await realpath(folder);
     if (!roots.some((root) => isWithin(root, resolved))) throw new Error("A direct folder is outside the server-approved roots.");
     if (!(await stat(resolved)).isDirectory()) throw new Error("Each direct path must identify a readable folder.");
+    resolvedFolders.push(resolved);
   }
+  return resolvedFolders;
 }
 
 export function normalizeScoutUrl(value: string) {

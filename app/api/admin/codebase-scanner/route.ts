@@ -3,7 +3,7 @@ import { getCurrentAdminSession } from "@/lib/admin/session";
 import { hasModuleAccess, MODULE_KEYS } from "@/lib/admin/permissions";
 import { getPool } from "@/lib/db/pool";
 import { assertAppAccess } from "@/lib/codebase/scanner";
-import { cancelScanJob, createBrowserScanJob, deleteCodebase, queueScanJob } from "@/lib/codebase/jobs";
+import { cancelScanJob, createBrowserScanJob, createDirectScanJob, deleteCodebase, queueScanJob } from "@/lib/codebase/jobs";
 import { approvedShareRoots, getScanSettings, parseScanSettings, saveScanSettings } from "@/lib/codebase/settings";
 import { createAgentConfig } from "@/lib/codebase/agent";
 import { availableAgentDownloads } from "@/lib/codebase/agent-downloads";
@@ -41,7 +41,7 @@ export async function GET(request: Request) {
         [auth.session.user.tenantId, targetAppId]
       ),
       getPool().query(
-        `SELECT j.id, j.status, j.method, j.uploaded_files AS "uploadedFiles", j.processed_files AS "processedFiles",
+        `SELECT j.id, j.status, j.method, j.source_label AS "sourceLabel", j.uploaded_files AS "uploadedFiles", j.processed_files AS "processedFiles",
                 j.chunk_count AS "chunkCount", j.error_message AS "errorMessage", j.updated_at AS "updatedAt"
          FROM codebase_scan_jobs j JOIN company_target_applications app ON app.id = j.target_app_id
          WHERE app.company_id = $1 AND j.target_app_id = $2 AND app.deleted_at IS NULL
@@ -95,6 +95,16 @@ export async function POST(request: Request) {
       if (settings.method !== "upload") throw new Error("Select the browser upload method.");
       const jobId = await createBrowserScanJob(auth.session, body.targetAppId, body.name, body.folderName);
       return NextResponse.json({ jobId }, { status: 201 });
+    }
+    if (body.action === "scan-direct") {
+      if (!("name" in body) || typeof body.name !== "string" || !("folder" in body) || typeof body.folder !== "string") {
+        throw new Error("Enter a codebase name and direct folder path.");
+      }
+      return NextResponse.json(await createDirectScanJob(auth.session, body.targetAppId, { name: body.name, folder: body.folder }), { status: 201 });
+    }
+    if (body.action === "rescan-direct") {
+      if (!("sourceId" in body) || typeof body.sourceId !== "string" || !body.sourceId) throw new Error("Select a direct codebase to rescan.");
+      return NextResponse.json(await createDirectScanJob(auth.session, body.targetAppId, { sourceId: body.sourceId }), { status: 201 });
     }
     if (body.action === "delete-codebase") {
       if (!("sourceId" in body) || typeof body.sourceId !== "string") throw new Error("Select a codebase to delete.");

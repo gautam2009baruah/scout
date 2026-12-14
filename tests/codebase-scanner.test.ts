@@ -1,6 +1,6 @@
 import assert from "node:assert/strict";
 import path from "node:path";
-import { mkdtemp, mkdir, writeFile, rm } from "node:fs/promises";
+import { mkdtemp, mkdir, realpath, writeFile, rm } from "node:fs/promises";
 import { tmpdir } from "node:os";
 import test from "node:test";
 import { Pool } from "pg";
@@ -9,7 +9,7 @@ import { chunkCode, isEligibleCodeDirectory, isEligibleCodePath } from "../lib/c
 import { isWithin, processScanJob, validateVector } from "../lib/codebase/scanner";
 import { getScanSettings, saveScanSettings, parseScanSettings, normalizeScoutUrl } from "../lib/codebase/settings";
 import { parseAgentBatch } from "../lib/codebase/agent-protocol";
-import { deleteCodebase } from "../lib/codebase/jobs";
+import { createBrowserScanJob, createDirectScanJob, deleteCodebase } from "../lib/codebase/jobs";
 import { readCodeFolder } from "../lib/codebase/source-reader";
 import { readBrowserFolder, type BrowserDirectoryHandle } from "../lib/codebase/browser-files";
 import { retrieveCodebaseChunks } from "../lib/codebase/retrieval";
@@ -141,6 +141,136 @@ test("codebase question retrieval is scoped to the selected source and applicati
   assert.deepEqual(await retrieveCodebaseChunks("company", "app", "source-1", "question", "[0.5,0.5]", provider), [chunks[1]]);
   assert.deepEqual(await retrieveCodebaseChunks("company", "other-app", "source-1", "question", "[0.5,0.5]", provider), []);
   assert.deepEqual(await retrieveCodebaseChunks("other-company", "app", "source-1", "question", "[0.5,0.5]", provider), []);
+});
+
+test("direct scan queues one approved folder, rescans its saved identity, and enforces access", async (t) => {
+  const root = await mkdtemp(path.join(tmpdir(), "scout-direct-jobs-"));
+  const approved = path.join(root, "approved");
+  const folder = path.join(approved, "project");
+  const outside = path.join(root, "outside");
+  await mkdir(folder, { recursive: true });
+  await mkdir(outside);
+  const resolved = await realpath(folder);
+  const previousRoots = process.env.CODEBASE_SCANNER_SHARE_ROOTS;
+  const previousPool = globalThis.scoutPgPool;
+  const pool = new Pool();
+  globalThis.scoutPgPool = pool;
+  process.env.CODEBASE_SCANNER_SHARE_ROOTS = JSON.stringify({ company: [approved] });
+  t.after(async () => {
+    if (previousRoots === undefined) delete process.env.CODEBASE_SCANNER_SHARE_ROOTS;
+    else process.env.CODEBASE_SCANNER_SHARE_ROOTS = previousRoots;
+    globalThis.scoutPgPool = previousPool;
+    await pool.end();
+    await rm(root, { recursive: true, force: true });
+  });
+  const session: AdminSession = {
+    user: { id: "user", tenantId: "company", name: "Test", email: "", roleId: "admin", isAdminRole: true, isActive: true, mustChangePassword: false },
+    tenant: { tenantId: "company", slug: "company", name: "Company" }, modules: [], availableCompanies: [], expiresAt: new Date(),
+  };
+  t.mock.method(pool, "query", async (sql: string) => {
+    if (sql.includes("SELECT method FROM codebase_sources")) return { rows: [{ method: "direct" }] };
+    return { rows: [{ id: "app", company_id: "company", company_name: "Company", name: "App", created_at: new Date(), updated_at: new Date() }] };
+  });
+  const operations: Array<{ sql: string; values: unknown[] }> = [];
+  let existing: Array<{ name: string; folder_name: string; method: string }> = [];
+  let active = false;
+  const client = {
+    query: async (sql: string, values: unknown[] = []) => {
+      operations.push({ sql, values });
+      if (sql.includes("SELECT id FROM codebase_scan_jobs")) return { rows: active ? [{ id: "active-job" }] : [], rowCount: active ? 1 : 0 };
+      if (sql.includes("SELECT s.name, s.folder_name")) {
+        assert.deepEqual(values.slice(1), ["app", "company"]);
+        return { rows: values[0] === "source-id" ? existing.filter((source) => source.method === "direct") : [] };
+      }
+      if (sql.includes("SELECT name, folder_name, method")) return { rows: existing };
+      if (sql.includes("INSERT INTO codebase_scan_jobs")) return { rows: active ? [] : [{ id: "job-id" }] };
+      return { rows: [] };
+    },
+    release: () => {},
+  };
+  t.mock.method(pool, "connect", async () => client);
+  assert.deepEqual(await createDirectScanJob(session, "app", { name: "Orders", folder }), { jobId: "job-id", name: "Orders", isRescan: false });
+  const insert = operations.find(({ sql }) => sql.includes("INSERT INTO codebase_scan_jobs"));
+  assert.ok(insert);
+  assert.match(insert.sql, /'queued'/);
+  assert.deepEqual(insert.values, ["company", "app", "user", "Orders", resolved]);
+  existing = [{ name: "Orders", folder_name: resolved, method: "direct" }];
+  assert.deepEqual(await createDirectScanJob(session, "app", { name: "Another name", folder }), { jobId: "job-id", name: "Orders", isRescan: true });
+  const nonAdmin = { ...session, user: { ...session.user, isAdminRole: false } };
+  assert.deepEqual(await createDirectScanJob(nonAdmin, "app", { sourceId: "source-id" }), { jobId: "job-id", name: "Orders", isRescan: true });
+  await assert.rejects(createDirectScanJob(nonAdmin, "app", { sourceId: "other-source" }), /unavailable/);
+  await assert.rejects(createDirectScanJob(session, "other-app", { sourceId: "source-id" }), /target application is unavailable/);
+  await assert.rejects(createDirectScanJob(nonAdmin, "app", { name: "New", folder }), /administrator/);
+  await assert.rejects(createDirectScanJob(session, "app", { name: "New", folder: outside }), /outside the server-approved roots/);
+  existing = [{ name: "Orders", folder_name: "browser-folder", method: "upload" }];
+  await assert.rejects(createDirectScanJob(session, "app", { name: "Orders", folder }), /already in use/);
+  await assert.rejects(createBrowserScanJob(session, "app", "Orders", "project"), /another method/);
+  existing = [];
+  active = true;
+  await assert.rejects(createDirectScanJob(session, "app", { name: "New", folder }), /another scan is already active/i);
+});
+
+test("direct scan worker reads the approved folder under the chosen codebase name", async (t) => {
+  const root = await mkdtemp(path.join(tmpdir(), "scout-direct-worker-"));
+  const folder = path.join(root, "folder");
+  await mkdir(folder);
+  await writeFile(path.join(folder, "app.ts"), "export const active = true;");
+  const resolved = await realpath(folder);
+  const previousRoots = process.env.CODEBASE_SCANNER_SHARE_ROOTS;
+  const previousPool = globalThis.scoutPgPool;
+  const pool = new Pool();
+  globalThis.scoutPgPool = pool;
+  process.env.CODEBASE_SCANNER_SHARE_ROOTS = JSON.stringify({ company: [root] });
+  t.after(async () => {
+    if (previousRoots === undefined) delete process.env.CODEBASE_SCANNER_SHARE_ROOTS;
+    else process.env.CODEBASE_SCANNER_SHARE_ROOTS = previousRoots;
+    globalThis.scoutPgPool = previousPool;
+    await pool.end();
+    await rm(root, { recursive: true, force: true });
+  });
+  t.mock.method(globalThis, "fetch", async () =>
+    new Response(JSON.stringify({ embeddings: [[0.5, 0.5]] }), { status: 200, headers: { "Content-Type": "application/json" } })
+  );
+  t.mock.method(pool, "query", async (sql: string) => {
+    if (sql.includes("FROM ai_embedding_provider_configs")) return { rows: [{ provider: "local_bge", model: "model", dimension: 2, endpoint: "http://localhost/test" }] };
+    if (sql.includes("FROM ai_llm_provider_configs") || sql.includes("FROM codebase_scan_files")) return { rows: [] };
+    if (sql.includes("UPDATE codebase_scan_jobs SET processed_files")) return { rowCount: 1, rows: [] };
+    throw new Error(`Unexpected pool query: ${sql}`);
+  });
+  const operations: Array<{ sql: string; values: unknown[] }> = [];
+  let conflictingSource = false;
+  const client = {
+    query: async (sql: string, values: unknown[] = []) => {
+      operations.push({ sql, values });
+      if (sql.includes("SELECT revision, embedding_provider")) return { rows: [], rowCount: 0 };
+      if (sql.includes("SELECT method, folder_name")) return { rows: conflictingSource ? [{ method: "upload", folder_name: "other" }] : [] };
+      if (sql.includes("INSERT INTO codebase_sources")) return { rows: [{ id: "source-id" }], rowCount: 1 };
+      if (sql.includes("RETURNING id") || sql.includes("SELECT id FROM codebase_scan_jobs")) return { rows: [{ id: "job" }], rowCount: 1 };
+      return { rows: [], rowCount: 0 };
+    },
+    release: () => {},
+  };
+  t.mock.method(pool, "connect", async () => client);
+  const job = {
+    id: "job", company_id: "company", target_app_id: "app", requested_by: "user", initial_revision: null,
+    local_sources: [], shared_folders: [resolved], lease_token: "lease", method: "direct", uploaded_files: 0,
+    source_label: "Orders", folder_name: resolved,
+  };
+  await processScanJob(job);
+  const source = operations.find(({ sql }) => sql.includes("INSERT INTO codebase_sources"));
+  assert.deepEqual(source?.values, ["app", "Orders", resolved, 1, 1, "direct"]);
+  const staged = operations.find(({ sql }) => sql.includes("INSERT INTO codebase_scan_chunks"));
+  assert.equal(JSON.parse(String(staged?.values[1]))[0].sourceName, "Orders");
+  assert.ok(operations.some(({ sql }) => sql === "COMMIT"));
+  operations.length = 0;
+  conflictingSource = true;
+  await assert.rejects(processScanJob(job), /another folder or scan method/);
+  assert.ok(operations.some(({ sql }) => sql === "ROLLBACK"));
+  assert.equal(operations.some(({ sql }) => sql.startsWith("DELETE FROM codebase_chunks")), false);
+  operations.length = 0;
+  process.env.CODEBASE_SCANNER_SHARE_ROOTS = "{}";
+  await assert.rejects(processScanJob(job), /configure approved share roots/);
+  assert.equal(operations.some(({ sql }) => sql.startsWith("DELETE FROM codebase_chunks")), false);
 });
 
 test("rescanning replaces only the named codebase and rejects mixed embedding configurations", async (t) => {
