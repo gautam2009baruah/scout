@@ -1,7 +1,7 @@
 "use client";
 
 import { useCallback, useEffect, useRef, useState } from "react";
-import { FolderOpen, HelpCircle, Loader2, RefreshCw, Trash2, X } from "lucide-react";
+import { FolderOpen, HelpCircle, Loader2, MessageSquareText, RefreshCw, Trash2, X } from "lucide-react";
 import { isEligibleCodePath, MAX_FILE_BYTES, MAX_FILES, MAX_TOTAL_BYTES, MAX_UPLOAD_BATCH_BYTES } from "@/lib/codebase/files";
 import { readBrowserFolder, type BrowserDirectoryHandle } from "@/lib/codebase/browser-files";
 import type { ScanMethod, ScanSettings } from "@/lib/codebase/settings";
@@ -55,6 +55,9 @@ export function CodebaseScanner({ targetApps }: { targetApps: App[] }) {
   const [message, setMessage] = useState("");
   const [question, setQuestion] = useState("");
   const [answer, setAnswer] = useState<Answer | null>(null);
+  const [askTarget, setAskTarget] = useState<ScannedFolder | null>(null);
+  const [askError, setAskError] = useState("");
+  const [asking, setAsking] = useState(false);
   const [deleteTarget, setDeleteTarget] = useState<ScannedFolder | null>(null);
   const folderInput = useRef<HTMLInputElement>(null);
   const rescanSelection = useRef<ScannedFolder | null>(null);
@@ -62,6 +65,10 @@ export function CodebaseScanner({ targetApps }: { targetApps: App[] }) {
   const scanHelpButton = useRef<HTMLButtonElement>(null);
   const deleteButton = useRef<HTMLButtonElement | null>(null);
   const cancelDeleteButton = useRef<HTMLButtonElement>(null);
+  const askButton = useRef<HTMLButtonElement | null>(null);
+  const askDialog = useRef<HTMLDivElement>(null);
+  const questionInput = useRef<HTMLTextAreaElement>(null);
+  const askRequest = useRef<AbortController | null>(null);
   const activeJob = job && ["uploading", "queued", "scanning"].includes(job.status);
 
   useEffect(() => {
@@ -76,6 +83,12 @@ export function CodebaseScanner({ targetApps }: { targetApps: App[] }) {
   useEffect(() => {
     if (deleteTarget) cancelDeleteButton.current?.focus();
   }, [deleteTarget]);
+
+  useEffect(() => {
+    if (askTarget) questionInput.current?.focus();
+  }, [askTarget]);
+
+  useEffect(() => () => { askRequest.current?.abort(); }, []);
 
   const refreshStatus = useCallback(async (signal?: AbortSignal, loadSettings = false) => {
     const response = await fetch(`/api/admin/codebase-scanner?targetAppId=${encodeURIComponent(targetAppId)}`, { signal });
@@ -353,22 +366,40 @@ export function CodebaseScanner({ targetApps }: { targetApps: App[] }) {
     deleteButton.current?.focus();
   }
 
-  async function ask() {
-    setError("");
+  function closeAskDialog() {
+    askRequest.current?.abort();
+    askRequest.current = null;
+    setAsking(false);
+    setAskTarget(null);
+    setQuestion("");
     setAnswer(null);
-    setBusy(true);
+    setAskError("");
+    askButton.current?.focus();
+  }
+
+  async function ask() {
+    if (!askTarget || asking) return;
+    const controller = new AbortController();
+    askRequest.current = controller;
+    setAskError("");
+    setAnswer(null);
+    setAsking(true);
+    askDialog.current?.querySelector<HTMLButtonElement>("button")?.focus();
     try {
       const response = await fetch("/api/admin/codebase-scanner/ask", {
-        method: "POST", headers: { "Content-Type": "application/json" },
-        body: JSON.stringify({ targetAppId, question }),
+        method: "POST", headers: { "Content-Type": "application/json" }, signal: controller.signal,
+        body: JSON.stringify({ targetAppId, sourceId: askTarget.id, question }),
       });
       const data = await response.json();
       if (!response.ok) throw new Error(data.message || "Unable to answer the question.");
-      setAnswer(data);
+      if (!controller.signal.aborted) setAnswer(data);
     } catch (cause) {
-      setError(cause instanceof Error ? cause.message : "Unable to answer the question.");
+      if (!controller.signal.aborted) setAskError(cause instanceof Error ? cause.message : "Unable to answer the question.");
     } finally {
-      setBusy(false);
+      if (askRequest.current === controller) {
+        askRequest.current = null;
+        setAsking(false);
+      }
     }
   }
 
@@ -409,6 +440,43 @@ export function CodebaseScanner({ targetApps }: { targetApps: App[] }) {
   );
   return (
     <div className="space-y-5">
+      {askTarget && <div className="fixed inset-0 z-[9999] flex items-center justify-center bg-black/30 p-4 backdrop-blur-sm"
+        onMouseDown={(event) => { if (event.target === event.currentTarget) closeAskDialog(); }}>
+        <div ref={askDialog} role="dialog" aria-modal="true" aria-labelledby="ask-codebase-title" aria-describedby="ask-codebase-description"
+          className="relative max-h-[calc(100vh-2rem)] w-full max-w-2xl overflow-y-auto rounded-lg border border-slate-200 bg-white p-6 shadow-xl"
+          onKeyDown={(event) => {
+            if (event.key === "Escape") { event.preventDefault(); closeAskDialog(); }
+            if (event.key === "Tab") {
+              const elements = Array.from(event.currentTarget.querySelectorAll<HTMLElement>("button:not(:disabled), textarea:not(:disabled)"));
+              if (!elements.length) return;
+              if (event.shiftKey && (document.activeElement === elements[0] || !event.currentTarget.contains(document.activeElement))) {
+                event.preventDefault(); elements[elements.length - 1].focus();
+              } else if (!event.shiftKey && (document.activeElement === elements[elements.length - 1] || !event.currentTarget.contains(document.activeElement))) {
+                event.preventDefault(); elements[0].focus();
+              }
+            }
+          }}>
+          <ModalCloseButton onClick={closeAskDialog} />
+          <div className="flex items-center gap-3 pr-10">
+            <span className="inline-flex h-10 w-10 shrink-0 items-center justify-center rounded-lg bg-indigo-600 text-white"><MessageSquareText className="h-5 w-5" aria-hidden="true" /></span>
+            <div className="min-w-0">
+              <h3 id="ask-codebase-title" className="text-lg font-semibold text-slate-950">Ask about this codebase</h3>
+              <p className="break-all text-sm text-slate-500">{askTarget.name}</p>
+            </div>
+          </div>
+          <p id="ask-codebase-description" className="mt-4 text-sm text-slate-600">Answers use retrieved code from this codebase and may be incomplete. Verify the cited source before acting.</p>
+          <textarea ref={questionInput} aria-label="What would you like to understand?" className={`${inputClass} mt-3`} rows={3} maxLength={2000}
+            value={question} onChange={(event) => setQuestion(event.target.value)} placeholder="What would you like to understand?" disabled={asking} />
+          <button type="button" className={`${buttonClass} mt-2 inline-flex items-center gap-2`} onClick={() => void ask()} disabled={asking || !question.trim()}>
+            {asking && <Loader2 className="h-4 w-4 animate-spin" aria-hidden="true" />}{asking ? "Asking..." : "Ask"}
+          </button>
+          {askError && <p role="alert" className="mt-4 text-sm text-red-700">{askError}</p>}
+          {answer && <div className="mt-4 space-y-3 text-sm text-slate-700">
+            <p className="whitespace-pre-wrap">{answer.answer}</p>
+            <div><strong>Retrieved sources</strong><ul className="mt-1 list-inside list-disc">{answer.sources.map((source, i) => <li key={`${source.source}-${source.path}-${source.startLine}-${i}`}>{source.source}/{source.path}:{source.startLine}-{source.endLine}</li>)}</ul></div>
+          </div>}
+        </div>
+      </div>}
       {deleteTarget && <div className="fixed inset-0 z-[9999] flex items-center justify-center bg-black/30 backdrop-blur-sm">
         <div role="dialog" aria-modal="true" aria-labelledby="delete-codebase-title" aria-describedby="delete-codebase-message"
           className="relative mx-4 max-w-md rounded-lg border border-slate-200 bg-white p-6 shadow-xl"
@@ -434,7 +502,7 @@ export function CodebaseScanner({ targetApps }: { targetApps: App[] }) {
         <h2 className="text-xl font-semibold text-slate-950">Codebase Scanner</h2>
         <p className="mt-1 text-sm text-slate-600">Index source code for a target application, then ask questions using the saved index.</p>
         <label className="mt-5 block text-sm font-semibold text-slate-700" htmlFor="codebase-app">Target app</label>
-        <select id="codebase-app" className={`${inputClass} mt-1`} value={targetAppId} disabled={busy} onChange={(event) => { setDeleteTarget(null); setTargetAppId(event.target.value); }}>
+        <select id="codebase-app" className={`${inputClass} mt-1`} value={targetAppId} disabled={busy} onChange={(event) => { setDeleteTarget(null); if (askTarget) closeAskDialog(); setTargetAppId(event.target.value); }}>
           <option value="">Select a target app</option>
           {targetApps.map((app) => <option key={app.id} value={app.id}>{app.name}</option>)}
         </select>
@@ -597,22 +665,15 @@ export function CodebaseScanner({ targetApps }: { targetApps: App[] }) {
                     <button type="button" aria-label={`Delete ${folder.name}`} title="Delete" disabled={busy || loadingIndex || Boolean(activeJob)}
                       className="rounded p-2 text-red-700 hover:bg-red-50 disabled:opacity-50"
                       onClick={(event) => { deleteButton.current = event.currentTarget; setDeleteTarget(folder); }}><Trash2 className="h-4 w-4" aria-hidden="true" /></button>
+                    <button type="button" aria-label={`Ask about ${folder.name}`} title="Ask about this codebase" disabled={busy || loadingIndex}
+                      className="rounded p-2 text-indigo-700 hover:bg-indigo-50 disabled:opacity-50"
+                      onClick={(event) => { askButton.current = event.currentTarget; setQuestion(""); setAnswer(null); setAskError(""); setAskTarget(folder); }}><MessageSquareText className="h-4 w-4" aria-hidden="true" /></button>
                   </td>
                 </tr>)}
               </tbody>
             </table>
           </div>
       </section>}
-      <section className="rounded-lg border border-slate-300 bg-white p-6">
-        <h3 className="font-semibold text-slate-950">Ask about this codebase</h3>
-        <p className="mt-1 text-sm text-slate-600">Answers use retrieved code and may be incomplete. Verify the cited source before acting.</p>
-        <textarea className={`${inputClass} mt-3`} rows={3} maxLength={2000} value={question} onChange={(event) => setQuestion(event.target.value)} placeholder="What would you like to understand?" disabled={busy || !index} />
-        <button type="button" className={`${buttonClass} mt-2`} onClick={ask} disabled={busy || !index || !question.trim()}>Ask</button>
-        {answer && <div className="mt-4 space-y-3 text-sm text-slate-700">
-          <p className="whitespace-pre-wrap">{answer.answer}</p>
-          <div><strong>Retrieved sources</strong><ul className="mt-1 list-inside list-disc">{answer.sources.map((source, i) => <li key={`${source.source}-${source.path}-${source.startLine}-${i}`}>{source.source}/{source.path}:{source.startLine}-{source.endLine}</li>)}</ul></div>
-        </div>}
-      </section>
     </div>
   );
 }

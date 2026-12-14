@@ -142,6 +142,8 @@ starts after selection. Scanning under an existing name also replaces that
 codebase after confirmation. A successful rescan replaces only that codebase;
 failed or cancelled scans preserve it and all other codebases. The delete icon
 removes that codebase, its chunks, embeddings and related scan jobs.
+Use the ask icon on a row to ask questions using only that codebase's indexed
+chunks; answers may be incomplete, so verify their cited sources.
 Because browsers hide parent paths, Scout cannot distinguish two folders with
 the same name; verify the selected folder carefully before rescanning.
 

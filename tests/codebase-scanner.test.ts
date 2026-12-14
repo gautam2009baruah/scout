@@ -12,6 +12,7 @@ import { parseAgentBatch } from "../lib/codebase/agent-protocol";
 import { deleteCodebase } from "../lib/codebase/jobs";
 import { readCodeFolder } from "../lib/codebase/source-reader";
 import { readBrowserFolder, type BrowserDirectoryHandle } from "../lib/codebase/browser-files";
+import { retrieveCodebaseChunks } from "../lib/codebase/retrieval";
 
 test("only supported paths outside hidden, generated and secret locations are indexed", () => {
   for (const path of ["src/orders.ts", "api/handler.py", "docs/guide.md"]) assert.equal(isEligibleCodePath(path), true, path);
@@ -119,6 +120,27 @@ test("invalid or zero embeddings are rejected instead of indexed", () => {
   assert.throws(() => validateVector([0, 0], 2), /invalid vector/);
   assert.throws(() => validateVector([1], 2), /invalid vector/);
   assert.throws(() => validateVector([1, Number.NaN], 2), /invalid vector/);
+});
+
+test("codebase question retrieval is scoped to the selected source and application", async (t) => {
+  const previousPool = globalThis.scoutPgPool;
+  const pool = new Pool();
+  globalThis.scoutPgPool = pool;
+  t.after(async () => { globalThis.scoutPgPool = previousPool; await pool.end(); });
+  const chunks = [
+    { source_name: "Orders", file_path: "orders.ts", start_line: 1, end_line: 2, content: "orders" },
+    { source_name: "Billing", file_path: "billing.ts", start_line: 1, end_line: 2, content: "billing" },
+  ];
+  t.mock.method(pool, "query", async (sql: string, values: unknown[] = []) => {
+    assert.match(sql, /app\.company_id = \$1 AND c\.target_app_id = \$2/);
+    assert.match(sql, /c\.source_id = \$8/);
+    assert.deepEqual(values.slice(2, 7), ["local_bge", "model", 2, "question", "[0.5,0.5]"]);
+    return { rows: values[0] === "company" && values[1] === "app" ? chunks.filter((_, i) => values[7] === `source-${i}`) : [] };
+  });
+  const provider = { provider: "local_bge", model: "model", dimensions: 2 };
+  assert.deepEqual(await retrieveCodebaseChunks("company", "app", "source-1", "question", "[0.5,0.5]", provider), [chunks[1]]);
+  assert.deepEqual(await retrieveCodebaseChunks("company", "other-app", "source-1", "question", "[0.5,0.5]", provider), []);
+  assert.deepEqual(await retrieveCodebaseChunks("other-company", "app", "source-1", "question", "[0.5,0.5]", provider), []);
 });
 
 test("rescanning replaces only the named codebase and rejects mixed embedding configurations", async (t) => {
