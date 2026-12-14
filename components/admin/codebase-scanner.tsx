@@ -29,6 +29,7 @@ const methods = [
   { id: "direct", title: "Direct folder / network share" },
   { id: "agent", title: "Local scanner agent" },
 ] as const;
+const availableMethods = methods.filter((option) => option.id !== "agent");
 
 export function CodebaseScanner({ targetApps }: { targetApps: App[] }) {
   const { showToast } = useToast();
@@ -535,22 +536,23 @@ export function CodebaseScanner({ targetApps }: { targetApps: App[] }) {
         </select>
 
         <div className="mt-5 flex flex-wrap gap-2 border-b border-slate-200" role="tablist" aria-label="Scanning method">
-          {methods.map((option, position) => <button key={option.id} type="button" role="tab"
+          {methods.map((option) => <button key={option.id} type="button" role="tab"
             id={`scanner-tab-${option.id}`} aria-controls="scanner-tabpanel" aria-selected={method === option.id}
-            tabIndex={method === option.id ? 0 : -1} disabled={busy || loadingIndex || !targetAppId}
+            tabIndex={method === option.id ? 0 : -1} disabled={option.id === "agent" || busy || loadingIndex || !targetAppId}
             className={`rounded-t-lg border-b-2 px-4 py-2 text-sm font-semibold disabled:opacity-50 ${method === option.id ? "border-blue-600 text-blue-700" : "border-transparent text-slate-600 hover:bg-slate-50"}`}
             onClick={() => { setMethod(option.id); setUploadHelpOpen(false); setScanHelpOpen(false); setMessage(""); setError(""); }}
             onKeyDown={(event) => {
               if (!["ArrowLeft", "ArrowRight", "Home", "End"].includes(event.key)) return;
               event.preventDefault();
-              const next = event.key === "Home" ? 0 : event.key === "End" ? methods.length - 1
-                : (position + (event.key === "ArrowRight" ? 1 : -1) + methods.length) % methods.length;
-              setMethod(methods[next].id);
+              const position = availableMethods.findIndex((item) => item.id === option.id);
+              const next = event.key === "Home" ? 0 : event.key === "End" ? availableMethods.length - 1
+                : (position + (event.key === "ArrowRight" ? 1 : -1) + availableMethods.length) % availableMethods.length;
+              setMethod(availableMethods[next].id);
               setUploadHelpOpen(false);
               setScanHelpOpen(false);
-              document.getElementById(`scanner-tab-${methods[next].id}`)?.focus();
+              document.getElementById(`scanner-tab-${availableMethods[next].id}`)?.focus();
             }}>
-            {option.title}
+            {option.title}{option.id === "agent" && <> <span className="ml-2 rounded-full bg-slate-100 px-2 py-0.5 text-xs text-slate-600">Coming soon</span></>}
           </button>)}
         </div>
         <input ref={folderInput} type="file" multiple className="hidden" onChange={addLocalFolder} />
