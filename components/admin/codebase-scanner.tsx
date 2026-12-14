@@ -4,6 +4,7 @@ import { useCallback, useEffect, useRef, useState } from "react";
 import { FolderOpen, HelpCircle, RefreshCw, Trash2, X } from "lucide-react";
 import { isEligibleCodeDirectory, isEligibleCodePath, MAX_FILE_BYTES, MAX_FILES, MAX_TOTAL_BYTES, MAX_UPLOAD_BATCH_BYTES } from "@/lib/codebase/files";
 import type { ScanMethod, ScanSettings } from "@/lib/codebase/settings";
+import { ModalCloseButton } from "./modal-close-button";
 
 type App = { id: string; name: string };
 type DirectoryHandle = {
@@ -53,9 +54,12 @@ export function CodebaseScanner({ targetApps }: { targetApps: App[] }) {
   const [message, setMessage] = useState("");
   const [question, setQuestion] = useState("");
   const [answer, setAnswer] = useState<Answer | null>(null);
+  const [deleteTarget, setDeleteTarget] = useState<ScannedFolder | null>(null);
   const folderInput = useRef<HTMLInputElement>(null);
   const rescanSelection = useRef<ScannedFolder | null>(null);
   const uploadHelpButton = useRef<HTMLButtonElement>(null);
+  const deleteButton = useRef<HTMLButtonElement | null>(null);
+  const cancelDeleteButton = useRef<HTMLButtonElement>(null);
   const activeJob = job && ["uploading", "queued", "scanning"].includes(job.status);
 
   useEffect(() => {
@@ -66,6 +70,10 @@ export function CodebaseScanner({ targetApps }: { targetApps: App[] }) {
     input.addEventListener("cancel", cancel);
     return () => input.removeEventListener("cancel", cancel);
   }, []);
+
+  useEffect(() => {
+    if (deleteTarget) cancelDeleteButton.current?.focus();
+  }, [deleteTarget]);
 
   const refreshStatus = useCallback(async (signal?: AbortSignal, loadSettings = false) => {
     const response = await fetch(`/api/admin/codebase-scanner?targetAppId=${encodeURIComponent(targetAppId)}`, { signal });
@@ -320,7 +328,6 @@ export function CodebaseScanner({ targetApps }: { targetApps: App[] }) {
   }
 
   async function removeCodebase(folder: ScannedFolder) {
-    if (!window.confirm(`Delete "${folder.name}" and all its indexed code and embeddings?`)) return;
     setBusy(true);
     setError("");
     setMessage("");
@@ -339,6 +346,11 @@ export function CodebaseScanner({ targetApps }: { targetApps: App[] }) {
     } finally {
       setBusy(false);
     }
+  }
+
+  function closeDeleteDialog() {
+    setDeleteTarget(null);
+    deleteButton.current?.focus();
   }
 
   async function ask() {
@@ -387,11 +399,32 @@ export function CodebaseScanner({ targetApps }: { targetApps: App[] }) {
   );
   return (
     <div className="space-y-5">
+      {deleteTarget && <div className="fixed inset-0 z-[9999] flex items-center justify-center bg-black/30 backdrop-blur-sm">
+        <div role="dialog" aria-modal="true" aria-labelledby="delete-codebase-title" aria-describedby="delete-codebase-message"
+          className="relative mx-4 max-w-md rounded-lg border border-slate-200 bg-white p-6 shadow-xl"
+          onKeyDown={(event) => {
+            if (event.key === "Escape") { event.preventDefault(); closeDeleteDialog(); }
+            if (event.key === "Tab") {
+              const buttons = Array.from(event.currentTarget.querySelectorAll<HTMLButtonElement>("button:not(:disabled)"));
+              if (event.shiftKey && document.activeElement === buttons[0]) { event.preventDefault(); buttons[buttons.length - 1]?.focus(); }
+              else if (!event.shiftKey && document.activeElement === buttons[buttons.length - 1]) { event.preventDefault(); buttons[0]?.focus(); }
+            }
+          }}>
+          <ModalCloseButton onClick={closeDeleteDialog} />
+          <h3 id="delete-codebase-title" className="text-base font-semibold text-slate-950">Please confirm</h3>
+          <p id="delete-codebase-message" className="mt-2 text-sm text-slate-600">Delete &quot;{deleteTarget.name}&quot; and all its indexed code and embeddings?</p>
+          <div className="mt-6 flex justify-end gap-3">
+            <button ref={cancelDeleteButton} type="button" className="rounded-lg px-4 py-2 text-sm font-semibold text-slate-700 transition-colors hover:bg-slate-100" onClick={closeDeleteDialog}>Cancel</button>
+            <button type="button" className="rounded-lg bg-red-600 px-4 py-2 text-sm font-semibold text-white transition-colors hover:bg-red-700"
+              onClick={() => { const folder = deleteTarget; closeDeleteDialog(); void removeCodebase(folder); }}>Delete</button>
+          </div>
+        </div>
+      </div>}
       <section className="rounded-lg border border-slate-300 bg-white p-6">
         <h2 className="text-xl font-semibold text-slate-950">Codebase Scanner</h2>
         <p className="mt-1 text-sm text-slate-600">Index source code for a target application, then ask questions using the saved index.</p>
         <label className="mt-5 block text-sm font-semibold text-slate-700" htmlFor="codebase-app">Target app</label>
-        <select id="codebase-app" className={`${inputClass} mt-1`} value={targetAppId} disabled={busy} onChange={(event) => setTargetAppId(event.target.value)}>
+        <select id="codebase-app" className={`${inputClass} mt-1`} value={targetAppId} disabled={busy} onChange={(event) => { setDeleteTarget(null); setTargetAppId(event.target.value); }}>
           <option value="">Select a target app</option>
           {targetApps.map((app) => <option key={app.id} value={app.id}>{app.name}</option>)}
         </select>
@@ -511,7 +544,8 @@ export function CodebaseScanner({ targetApps }: { targetApps: App[] }) {
         {job?.status === "failed" && job.errorMessage && <p role="alert" className="mt-4 text-sm text-red-700">Scan failed: {job.errorMessage}</p>}
         {error && <p role="alert" className="mt-4 text-sm text-red-700">{error}</p>}
         {message && <p role="status" className="mt-4 text-sm text-green-700">{message}</p>}
-        {index && <section className="mt-4 rounded-lg bg-slate-50 p-3 text-sm text-slate-700" aria-labelledby="scanned-codebases-heading">
+      </section>
+      {index && <section className="rounded-lg border border-slate-300 bg-white p-6 text-sm text-slate-700" aria-labelledby="scanned-codebases-heading">
           <h3 id="scanned-codebases-heading" className="mb-2 font-semibold text-slate-900">Scanned codebases</h3>
           <div className="mt-3 overflow-x-auto">
             <table className="w-full text-left text-sm">
@@ -521,7 +555,6 @@ export function CodebaseScanner({ targetApps }: { targetApps: App[] }) {
                   <th scope="col" className="px-3 py-2 font-semibold">Codebase name</th>
                   <th scope="col" className="px-3 py-2 font-semibold">Folder</th>
                   <th scope="col" className="px-3 py-2 font-semibold">Files</th>
-                  <th scope="col" className="px-3 py-2 font-semibold">Chunks</th>
                   <th scope="col" className="px-3 py-2 font-semibold">Last scanned</th>
                   <th scope="col" className="px-3 py-2 font-semibold">Actions</th>
                 </tr>
@@ -532,7 +565,6 @@ export function CodebaseScanner({ targetApps }: { targetApps: App[] }) {
                   <th scope="row" className="break-all px-3 py-2 font-medium text-slate-900">{folder.name}</th>
                   <td className="break-all px-3 py-2">{folder.folderName}</td>
                   <td className="px-3 py-2">{folder.fileCount.toLocaleString()}</td>
-                  <td className="px-3 py-2">{folder.chunkCount.toLocaleString()}</td>
                   <td className="whitespace-nowrap px-3 py-2">{new Date(folder.scannedAt).toLocaleString()}</td>
                   <td className="whitespace-nowrap px-3 py-2">
                     <button type="button" aria-label={`Rescan ${folder.name}`} title="Rescan" disabled={busy || loadingIndex || Boolean(activeJob)}
@@ -540,14 +572,13 @@ export function CodebaseScanner({ targetApps }: { targetApps: App[] }) {
                       onClick={() => { setMethod("upload"); void selectLocalFolder(folder); }}><RefreshCw className="h-4 w-4" aria-hidden="true" /></button>
                     <button type="button" aria-label={`Delete ${folder.name}`} title="Delete" disabled={busy || loadingIndex || Boolean(activeJob)}
                       className="rounded p-2 text-red-700 hover:bg-red-50 disabled:opacity-50"
-                      onClick={() => void removeCodebase(folder)}><Trash2 className="h-4 w-4" aria-hidden="true" /></button>
+                      onClick={(event) => { deleteButton.current = event.currentTarget; setDeleteTarget(folder); }}><Trash2 className="h-4 w-4" aria-hidden="true" /></button>
                   </td>
                 </tr>)}
               </tbody>
             </table>
           </div>
-        </section>}
-      </section>
+      </section>}
       <section className="rounded-lg border border-slate-300 bg-white p-6">
         <h3 className="font-semibold text-slate-950">Ask about this codebase</h3>
         <p className="mt-1 text-sm text-slate-600">Answers use retrieved code and may be incomplete. Verify the cited source before acting.</p>

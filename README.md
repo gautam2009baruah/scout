@@ -129,8 +129,9 @@ upload files. Chrome and Edge on HTTPS or localhost use a directory picker;
 other browsers may show an "Upload" confirmation that only grants local access.
 Supported files are uploaded in batches; keep the page open until upload finishes.
 
-The saved list shows the friendly name, selected folder name, file count, chunk
-count and last scan. Browsers do not disclose the full local path. To rescan,
+The saved list appears below all scanning tabs and shows the friendly name,
+selected folder name, file count and last scan. Browsers do not disclose the
+full local path. To rescan,
 click the row's rescan icon and select the original folder again; uploading
 starts after selection. Scanning under an existing name also replaces that
 codebase after confirmation. A successful rescan replaces only that codebase;
