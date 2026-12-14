@@ -40,6 +40,7 @@ const NODE_CONFIGS = [
   { type: "ai_extraction", label: "AI Extraction", icon: "🤖" },
   { type: "ai_task", label: "AI Task", icon: "🧠" },
   { type: "knowledge_search", label: "Knowledge Search", icon: "🔍" },
+  { type: "code_insight", label: "Code Insight", icon: "🔎" },
   { type: "condition", label: "Condition", icon: "❓" },
   { type: "switch", label: "Switch / Router", icon: "🔀" },
   { type: "human_approval", label: "Human Approval", icon: "✋" },
@@ -73,6 +74,17 @@ interface NodePropertiesPanelProps {
   onDatabaseSave?: () => void; // Called after successful database save
 }
 
+function initialNodeConfig(node: Node) {
+  if (node.data.nodeType !== "code_insight") return node.data.config || {};
+  return {
+    type: "code_insight",
+    sourceIds: [],
+    input: "{{trigger.input.subject}}\n{{trigger.input.bodyText}}",
+    outputVariable: "codeInsight",
+    ...node.data.config,
+  };
+}
+
 export function NodePropertiesPanel({ node, nodes = [], edges = [], orchestrationId, companyId, targetAppId, isViewingHistoricalVersion, onClose, onUpdate, onDelete, onDatabaseSave }: NodePropertiesPanelProps) {
   const nodeType = node.data.nodeType as NodeType;
   const defaultNodeLabel = NODE_CONFIGS.find((item) => item.type === nodeType)?.label || "";
@@ -81,7 +93,7 @@ export function NodePropertiesPanel({ node, nodes = [], edges = [], orchestratio
   // Local state for editing (not saved until Save button clicked)
   const [localLabel, setLocalLabel] = useState(editableNodeLabel);
   const [localDisplayDescription, setLocalDisplayDescription] = useState(node.data.displayDescription || "");
-  const [localConfig, setLocalConfig] = useState(node.data.config || {});
+  const [localConfig, setLocalConfig] = useState(() => initialNodeConfig(node));
   const [validationError, setValidationError] = useState<string | null>(null);
   const [confirmDialog, setConfirmDialog] = useState<{ message: string; onConfirm: () => void } | null>(null);
   
@@ -91,7 +103,7 @@ export function NodePropertiesPanel({ node, nodes = [], edges = [], orchestratio
     const nextDefaultLabel = NODE_CONFIGS.find((item) => item.type === nextNodeType)?.label || "";
     setLocalLabel(node.data.label === nextDefaultLabel ? "" : (node.data.label || ""));
     setLocalDisplayDescription(node.data.displayDescription || "");
-    setLocalConfig(node.data.config || {});
+    setLocalConfig(initialNodeConfig(node));
     setValidationError(null);
   }, [node]);
 
@@ -498,6 +510,20 @@ export function NodePropertiesPanel({ node, nodes = [], edges = [], orchestratio
       }
     }
 
+    if (nodeType === "code_insight") {
+      if (!targetAppId) return { valid: false, error: "Select a target application for this orchestration." };
+      if (!Array.isArray(localConfig.sourceIds) || localConfig.sourceIds.length === 0) {
+        return { valid: false, error: "Select at least one scanned codebase." };
+      }
+      if (!String(localConfig.input || "").trim()) {
+        return { valid: false, error: "A problem statement is required." };
+      }
+      const output = String(localConfig.outputVariable || "").trim();
+      if (!/^[a-zA-Z_][a-zA-Z0-9_]*$/.test(output) || ["__proto__", "prototype", "constructor"].includes(output)) {
+        return { valid: false, error: "Output variable must be a name using letters, numbers, and underscores." };
+      }
+    }
+
     if (nodeType === "database") {
       const schemaId = String(localConfig.schemaId || "").trim();
       const outputVariable = String(localConfig.outputVariable || "").trim();
@@ -717,8 +743,8 @@ export function NodePropertiesPanel({ node, nodes = [], edges = [], orchestratio
         {/* Node-specific configuration */}
         <section className={`node-properties-form rounded-lg border border-slate-200 p-4
           [&>div]:grid [&>div]:grid-cols-1 [&>div]:gap-3 [&>div]:space-y-0
-          ${nodeType === "trigger" || nodeType === "workflow" || nodeType === "data_capture" || nodeType === "ai_extraction" || nodeType === "ai_task" || nodeType === "knowledge_search" || nodeType === "condition" || nodeType === "switch" || nodeType === "notification" || nodeType === "api_call" || nodeType === "database" || nodeType === "variable" || nodeType === "data_formatter" || nodeType === "file_parser" || nodeType === "for_each" || nodeType === "ai_planner" || nodeType === "end" ? "lg:[&>div]:grid-cols-[2fr_3fr]" : "lg:[&>div]:grid-cols-2"}
-          ${nodeType === "workflow" || nodeType === "data_capture" || nodeType === "ai_extraction" || nodeType === "ai_task" || nodeType === "knowledge_search" || nodeType === "condition" || nodeType === "switch" || nodeType === "notification" || nodeType === "api_call" || nodeType === "database" || nodeType === "variable" || nodeType === "data_formatter" || nodeType === "file_parser" || nodeType === "for_each" || nodeType === "ai_planner" || nodeType === "end" ? "lg:[&>div>div:nth-child(2)]:border-l lg:[&>div>div:nth-child(2)]:border-slate-200 lg:[&>div>div:nth-child(2)]:pl-4" : ""}
+          ${nodeType === "trigger" || nodeType === "workflow" || nodeType === "data_capture" || nodeType === "ai_extraction" || nodeType === "ai_task" || nodeType === "knowledge_search" || nodeType === "code_insight" || nodeType === "condition" || nodeType === "switch" || nodeType === "notification" || nodeType === "api_call" || nodeType === "database" || nodeType === "variable" || nodeType === "data_formatter" || nodeType === "file_parser" || nodeType === "for_each" || nodeType === "ai_planner" || nodeType === "end" ? "lg:[&>div]:grid-cols-[2fr_3fr]" : "lg:[&>div]:grid-cols-2"}
+          ${nodeType === "workflow" || nodeType === "data_capture" || nodeType === "ai_extraction" || nodeType === "ai_task" || nodeType === "knowledge_search" || nodeType === "code_insight" || nodeType === "condition" || nodeType === "switch" || nodeType === "notification" || nodeType === "api_call" || nodeType === "database" || nodeType === "variable" || nodeType === "data_formatter" || nodeType === "file_parser" || nodeType === "for_each" || nodeType === "ai_planner" || nodeType === "end" ? "lg:[&>div>div:nth-child(2)]:border-l lg:[&>div>div:nth-child(2)]:border-slate-200 lg:[&>div>div:nth-child(2)]:pl-4" : ""}
           [&>div>div]:min-w-0
           [&_input]:max-w-sm [&_select]:max-w-xs [&_textarea]:max-w-lg`}>
         {nodeType === "trigger" && <TriggerConfig config={localConfig} updateConfig={updateLocalConfig} companyId={companyId} targetAppId={targetAppId} orchestrationId={orchestrationId} />}
@@ -727,6 +753,7 @@ export function NodePropertiesPanel({ node, nodes = [], edges = [], orchestratio
         {nodeType === "ai_extraction" && <AIExtractionConfig config={localConfig} updateConfig={updateLocalConfig} targetAppId={targetAppId} />}
         {nodeType === "ai_task" && <AITaskConfig config={localConfig} updateConfig={updateLocalConfig} targetAppId={targetAppId} />}
         {nodeType === "knowledge_search" && <KnowledgeSearchConfig config={localConfig} updateConfig={updateLocalConfig} />}
+        {nodeType === "code_insight" && <CodeInsightConfig config={localConfig} updateConfig={updateLocalConfig} targetAppId={targetAppId} />}
         {nodeType === "condition" && <ConditionConfig config={localConfig} updateConfig={updateLocalConfig} />}
         {nodeType === "switch" && <SwitchConfig config={localConfig} updateConfig={updateLocalConfig} edges={edges} currentNode={node} />}
         {nodeType === "human_approval" && <HumanApprovalConfig config={localConfig} updateConfig={updateLocalConfig} />}
@@ -4316,6 +4343,95 @@ function AITaskConfig({ config, updateConfig, targetAppId }: any) {
           .
         </p>
       </div>
+      </div>
+    </div>
+  );
+}
+
+type CodeInsightSettings = {
+  sourceIds?: string[];
+  input?: string;
+  outputVariable?: string;
+};
+
+function CodeInsightConfig({ config, updateConfig, targetAppId }: {
+  config: CodeInsightSettings;
+  updateConfig: (updates: Record<string, unknown>) => void;
+  targetAppId?: string | null;
+}) {
+  const [folders, setFolders] = useState<Array<{ id: string; name: string; folderName: string }>>([]);
+  const [loading, setLoading] = useState(false);
+  const [error, setError] = useState("");
+
+  useEffect(() => {
+    setFolders([]);
+    setError("");
+    if (!targetAppId) {
+      setLoading(false);
+      return;
+    }
+    const controller = new AbortController();
+    setLoading(true);
+    void (async () => {
+      try {
+        const response = await fetch(`/api/admin/codebase-scanner?targetAppId=${encodeURIComponent(targetAppId)}`, { signal: controller.signal });
+        const data = await response.json();
+        if (!response.ok) throw new Error(data.message || "Unable to load scanned codebases.");
+        const items: unknown = data.index?.folders ?? [];
+        if (!Array.isArray(items) || items.some((item) =>
+          !item || typeof item.id !== "string" || typeof item.name !== "string" || typeof item.folderName !== "string",
+        )) throw new Error("The scanned codebase list is invalid.");
+        setFolders(items);
+      } catch (caught) {
+        if (!controller.signal.aborted) {
+          setError(caught instanceof Error ? caught.message : "Unable to load scanned codebases.");
+        }
+      } finally {
+        if (!controller.signal.aborted) setLoading(false);
+      }
+    })();
+    return () => controller.abort();
+  }, [targetAppId]);
+
+  const selected = Array.isArray(config.sourceIds) ? config.sourceIds : [];
+  const unavailable = selected.filter((id) => !folders.some((folder) => folder.id === id));
+  const options = [
+    ...folders.map((folder) => ({ value: folder.id, label: `${folder.name} (${folder.folderName})` })),
+    ...unavailable.map((id) => ({ value: id, label: `Unavailable: ${id}` })),
+  ];
+  const output = config.outputVariable || "codeInsight";
+
+  return (
+    <div className="grid grid-cols-1 gap-6 md:grid-cols-[2fr_3fr]">
+      <div>
+        <CollapsibleHelp title="How to use this node">
+          <p>Choose scanned codebases and provide the issue text from the email or an earlier node. Code Insight searches their saved indexes and returns an answer with source references. Verify the findings before acting.</p>
+          <p>The configured AI providers receive the issue and relevant code excerpts.</p>
+          <p>Image attachments are not analyzed. Rescan codebases after a release to update the index.</p>
+        </CollapsibleHelp>
+      </div>
+      <div className="flex flex-col gap-4 rounded-lg border border-blue-200 bg-gradient-to-br from-blue-50 via-indigo-50 to-violet-50 p-4 shadow-sm">
+        <div>
+          <MultiSelectDropdown label="Scanned codebases *" options={options} selectedValues={selected}
+            onChange={(sourceIds) => updateConfig({ sourceIds })} emptyLabel="Select scanned codebases" />
+          {!targetAppId && <p className="mt-1 text-xs text-amber-700">Select a target application for the orchestration first.</p>}
+          {loading && <p className="mt-1 text-xs text-slate-600">Loading scanned codebases...</p>}
+          {error && <p className="mt-1 text-xs text-red-700" role="alert">{error}</p>}
+          {!loading && !error && targetAppId && folders.length === 0 && <p className="mt-1 text-xs text-slate-600">No scanned codebases found for this application.</p>}
+          {!loading && !error && unavailable.length > 0 && <p className="mt-1 text-xs text-amber-700">Remove unavailable codebases from the selection before running.</p>}
+        </div>
+        <div>
+          <label className="mb-1 block text-sm font-semibold text-slate-700" htmlFor="code-insight-input">Problem statement *</label>
+          <textarea id="code-insight-input" className="w-full rounded-lg border border-slate-300 px-3 py-2 font-mono text-sm" rows={3}
+            value={config.input ?? ""} onChange={(event) => updateConfig({ input: event.target.value })} />
+          <p className="mt-1 text-xs text-slate-500">Use email text or an earlier node&apos;s output, for example <code>{"{{extracted}}"}</code>.</p>
+        </div>
+        <div>
+          <label className="mb-1 block text-sm font-semibold text-slate-700" htmlFor="code-insight-output">Output variable *</label>
+          <input id="code-insight-output" className="w-full rounded-lg border border-slate-300 px-3 py-2 text-sm"
+            value={config.outputVariable ?? ""} onChange={(event) => updateConfig({ outputVariable: event.target.value })} />
+          <p className="mt-1 text-xs text-slate-500">Use <code>{`{{${output}.answer}}`}</code> and <code>{`{{${output}.sources}}`}</code> in later nodes.</p>
+        </div>
       </div>
     </div>
   );

@@ -757,6 +757,13 @@
             }
             
             stepResult = await executeServerSideNode(executionId, i, step, context);
+
+            if (step.nodeType === 'code_insight') {
+              if (!stepResult || !stepResult.success) {
+                throw new Error(stepResult?.error || 'Code Insight failed.');
+              }
+              Object.assign(context, stepResult.output);
+            }
             
             // Handle variable node output - merge into context.variables
             if (step.nodeType === 'variable' && stepResult && stepResult.output) {

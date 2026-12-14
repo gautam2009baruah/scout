@@ -133,9 +133,9 @@ test("codebase question retrieval is scoped to the selected source and applicati
   ];
   t.mock.method(pool, "query", async (sql: string, values: unknown[] = []) => {
     assert.match(sql, /app\.company_id = \$1 AND c\.target_app_id = \$2/);
-    assert.match(sql, /c\.source_id = \$8/);
+    assert.match(sql, /c\.source_id = ANY\(\$8::uuid\[\]\)/);
     assert.deepEqual(values.slice(2, 7), ["local_bge", "model", 2, "question", "[0.5,0.5]"]);
-    return { rows: values[0] === "company" && values[1] === "app" ? chunks.filter((_, i) => values[7] === `source-${i}`) : [] };
+    return { rows: values[0] === "company" && values[1] === "app" ? chunks.filter((_, i) => (values[7] as string[]).includes(`source-${i}`)) : [] };
   });
   const provider = { provider: "local_bge", model: "model", dimensions: 2 };
   assert.deepEqual(await retrieveCodebaseChunks("company", "app", "source-1", "question", "[0.5,0.5]", provider), [chunks[1]]);

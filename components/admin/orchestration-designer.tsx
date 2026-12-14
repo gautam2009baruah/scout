@@ -51,6 +51,7 @@ import {
   Info,
   Globe2,
   History,
+  Code2,
 } from "lucide-react";
 import type { NodeType, Orchestration, ManualTriggerConfig, OrchestrationTriggerType } from "@/shared/orchestrationTypes";
 import { TRIGGER_TYPE_LABELS } from "@/shared/orchestrationTypes";
@@ -74,6 +75,7 @@ const NODE_CONFIGS: Array<{ type: NodeType; label: string; icon: string | Compon
   { type: "ai_extraction", label: "AI Extraction", icon: "🤖", color: "#8b5cf6" },
   { type: "ai_task", label: "AI Task", icon: "🧠", color: "#a855f7" },
   { type: "knowledge_search", label: "Knowledge Search", icon: "🔍", color: "#0891b2" },
+  { type: "code_insight", label: "Code Insight", icon: Code2, color: "#4f46e5" },
   { type: "condition", label: "Condition", icon: "❓", color: "#f59e0b" },
   { type: "switch", label: "Switch / Router", icon: "🔀", color: "#d97706" },
   { type: "human_approval", label: "Human Approval", icon: "✋", color: "#ec4899" },
@@ -103,6 +105,8 @@ const NODE_DESCRIPTIONS: Record<NodeType, string> = {
     "Uses AI to generate, transform, or reason over text based on an instruction you write — summarizing a document, drafting a reply, deciding a category. Use this for open-ended language tasks that don't fit a fixed rule.",
   knowledge_search:
     "Searches the company's uploaded knowledge base (documents, FAQs, etc.) for passages relevant to a query. Use this before an AI Task when the answer should be grounded in your own content, not general knowledge.",
+  code_insight:
+    "Investigates an issue against selected scanned codebases and returns an evidence-based answer with source references.",
   condition:
     "Evaluates a rule against the data collected so far and sends the flow down one of two paths — TRUE or FALSE. Use this whenever the next step should differ depending on a value, e.g. \"if amount > 1000\".",
   switch:
@@ -852,6 +856,20 @@ export function OrchestrationDesigner({ selectedCompanyId, targetApps }: { selec
 
     setIsSaving(true);
     try {
+      if (nodes.some((node) => node.data.nodeType === "code_insight")) {
+        if (!orchestration.targetAppId) throw new Error("Code Insight requires a target application.");
+        const codebasesResponse = await fetch(`/api/admin/codebase-scanner?targetAppId=${encodeURIComponent(orchestration.targetAppId)}`);
+        const codebasesData = await codebasesResponse.json();
+        if (!codebasesResponse.ok) throw new Error(codebasesData.message || "Unable to load scanned codebases.");
+        const folders = codebasesData.index?.folders ?? [];
+        if (!Array.isArray(folders)) throw new Error("The scanned codebase list is invalid.");
+        for (const node of nodes.filter((item) => item.data.nodeType === "code_insight")) {
+          const ids: unknown = node.data.config?.sourceIds;
+          if (!Array.isArray(ids) || !ids.length || ids.some((id) => !folders.some((folder) => folder.id === id))) {
+            throw new Error(`Select available scanned codebases for ${node.data.label}.`);
+          }
+        }
+      }
       // Save/update orchestration
       const response = await fetch("/api/admin/orchestrations", {
         method: orchestration.createdAt ? "PUT" : "POST",

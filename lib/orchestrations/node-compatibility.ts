@@ -78,6 +78,7 @@ export function getIncompatibilityReason(
     ai_extraction: "AI Extraction",
     ai_task: "AI Task",
     knowledge_search: "Knowledge Search",
+    code_insight: "Code Insight",
     condition: "Condition",
     switch: "Switch / Router",
     human_approval: "Human Approval",

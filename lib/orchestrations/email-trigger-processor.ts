@@ -235,7 +235,8 @@ export async function processEmailTrigger(
     setImmediate(async () => {
       try {
         const engine = new OrchestrationEngine(execution, nodes, connections);
-        await engine.execute();
+        const result = await engine.execute();
+        if (!result.success) throw new Error(result.error || "Orchestration execution failed.");
         
         // Update status to completed
         await pool.query(

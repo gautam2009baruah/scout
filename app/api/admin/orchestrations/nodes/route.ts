@@ -3,7 +3,7 @@
 
 import { NextRequest, NextResponse } from "next/server";
 import { getCurrentAdminSession } from "@/lib/admin/session";
-import { requireModuleAccess, MODULE_KEYS } from "@/lib/admin/permissions";
+import { hasModuleAccess, requireModuleAccess, MODULE_KEYS } from "@/lib/admin/permissions";
 import {
   getNodes,
   createNode,
@@ -70,6 +70,10 @@ export async function POST(request: NextRequest) {
       );
     }
 
+    if (nodeType === "code_insight" && !hasModuleAccess(session, MODULE_KEYS.codebaseScanner)) {
+      return NextResponse.json({ message: "Codebase Scanner permission is required to configure Code Insight." }, { status: 403 });
+    }
+
     await assertOrchestrationOwnership(session, orchestrationId);
 
     // Create node
@@ -120,6 +124,9 @@ export async function PUT(request: NextRequest) {
       return NextResponse.json({ message: "Node not found" }, { status: 404 });
     }
     await assertOrchestrationOwnership(session, existingNode.orchestrationId);
+    if (existingNode.nodeType === "code_insight" && !hasModuleAccess(session, MODULE_KEYS.codebaseScanner)) {
+      return NextResponse.json({ message: "Codebase Scanner permission is required to configure Code Insight." }, { status: 403 });
+    }
 
     // Update node
     const node = await updateNode(id, {

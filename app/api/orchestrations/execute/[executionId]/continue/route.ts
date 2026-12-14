@@ -4,9 +4,12 @@ import { executeVariableNode } from "@/lib/orchestrations/nodes/variable-node";
 import { executeNotificationNode } from "@/lib/orchestrations/nodes/notification-node";
 import { executeApiCallNode } from "@/lib/orchestrations/nodes/api-call-node";
 import { executeDatabaseNode } from "@/lib/orchestrations/nodes/database-node";
-import { getExecutionById, getOrchestrationById, createNodeExecution, updateNodeExecution } from "@/lib/orchestrations/db";
+import { executeCodeInsightNode } from "@/lib/orchestrations/nodes/code-insight-node";
+import { getExecutionById, getNodeById, getOrchestrationById, createNodeExecution, updateNodeExecution } from "@/lib/orchestrations/db";
 import { getCurrentAdminSession } from "@/lib/admin/session";
 import { assertChatbotApiKeyAccess, ChatbotApiKeyAccessError } from "@/lib/chat/api-key-access";
+import { assertTargetAppScope, RequestScopeError } from "@/lib/orchestrations/request-scope";
+import type { CodeInsightNodeConfig } from "@/shared/orchestrationTypes";
 
 export const runtime = "nodejs";
 
@@ -70,6 +73,14 @@ export async function POST(
       if (session.user.tenantId !== orchestration.companyId) {
         return NextResponse.json({ error: "Execution not found" }, { status: 404, headers });
       }
+      if (step.nodeType === "code_insight" && orchestration.targetAppId) {
+        try {
+          await assertTargetAppScope(session, orchestration.targetAppId);
+        } catch (error) {
+          if (error instanceof RequestScopeError) return NextResponse.json({ error: "Execution not found" }, { status: 404, headers });
+          throw error;
+        }
+      }
     } else {
       const triggerData = execution.triggerData as Record<string, unknown> | null;
       let apiKeyRecord;
@@ -89,6 +100,9 @@ export async function POST(
       // never a value from the (already server-stored, but still not the
       // authorization source of truth) triggerData.
       if (orchestration.companyId !== apiKeyRecord.companyId) {
+        return NextResponse.json({ error: "Execution not found" }, { status: 404, headers });
+      }
+      if (step.nodeType === "code_insight" && orchestration.targetAppId !== apiKeyRecord.targetAppId) {
         return NextResponse.json({ error: "Execution not found" }, { status: 404, headers });
       }
     }
@@ -147,6 +161,19 @@ export async function POST(
           output = await executeDatabaseNode(step.config, context);
           console.log('✅ [SERVER] Database node result:', output);
           break;
+
+        case 'code_insight': {
+          const node = typeof step.id === "string" ? await getNodeById(step.id) : null;
+          if (!node || node.orchestrationId !== execution.orchestrationId || node.nodeType !== "code_insight") {
+            output = { success: false, error: "Code Insight node is unavailable for this execution." };
+            break;
+          }
+          output = await executeCodeInsightNode(node.config as CodeInsightNodeConfig, context, {
+            companyId: orchestration.companyId,
+            targetAppId: orchestration.targetAppId,
+          });
+          break;
+        }
 
         default:
           console.warn(`⚠️  [SERVER] Unknown node type: ${step.nodeType}`);

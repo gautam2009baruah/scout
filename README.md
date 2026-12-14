@@ -147,6 +147,17 @@ chunks; answers may be incomplete, so verify their cited sources.
 Because browsers hide parent paths, Scout cannot distinguish two folders with
 the same name; verify the selected folder carefully before rescanning.
 
+In Orchestration Designer, **Code Insight** searches one or more scanned
+codebases for the orchestration's target app. Configuring it requires Codebase
+Scanner access. Its default input is the incoming email subject and plain-text
+body; it can instead use an earlier node's text or extracted data. Later nodes
+can reference `{{codeInsight.answer}}` and `{{codeInsight.sources}}` (or the
+configured output variable). It searches the saved index, not the live folders,
+and returns the most relevant passages rather than an exhaustive analysis.
+Rescan after releases and verify citations and suggested fixes. The issue text
+and selected code excerpts are sent to the configured AI providers. Image
+attachments are not analyzed by this node.
+
 For **Direct folder / network share**, a company administrator enters a unique
 codebase name and one absolute folder path, then clicks Scan. The Scout web
 process and scan worker must both be able to access the path. The path is not

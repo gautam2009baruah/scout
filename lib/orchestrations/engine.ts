@@ -14,6 +14,7 @@ import type {
   SwitchNodeConfig,
   AITaskNodeConfig,
   KnowledgeSearchNodeConfig,
+  CodeInsightNodeConfig,
   HumanApprovalNodeConfig,
   NotificationNodeConfig,
   VariableNodeConfig,
@@ -31,6 +32,7 @@ import { executeWorkflowNode } from "./nodes/workflow-node";
 import { executeAIExtractionNode } from "./nodes/ai-extraction-node";
 import { executeAITaskNode } from "./nodes/ai-task-node";
 import { executeKnowledgeSearchNode } from "./nodes/knowledge-search-node";
+import { executeCodeInsightNode } from "./nodes/code-insight-node";
 import { executeConditionNode } from "./nodes/condition-node";
 import { executeSwitchNode } from "./nodes/switch-node";
 import { executeHumanApprovalNode, resumeAfterApproval } from "./nodes/human-approval-node";
@@ -134,7 +136,9 @@ export class OrchestrationEngine {
       }
 
       if (result.status === "failed") {
-        return { success: false, status: "failed", error: result.error };
+        const error = result.error || "Orchestration node failed.";
+        await this.recordExecutionError(error);
+        return { success: false, status: "failed", error };
       }
 
       await this.updateExecutionStatus("completed");
@@ -487,6 +491,14 @@ export class OrchestrationEngine {
       case "knowledge_search":
         return await executeKnowledgeSearchNode(config as KnowledgeSearchNodeConfig, this.context);
 
+      case "code_insight": {
+        const orchestration = await getOrchestrationById(this.execution.orchestrationId);
+        return await executeCodeInsightNode(config as CodeInsightNodeConfig, this.context, {
+          companyId: orchestration?.companyId,
+          targetAppId: orchestration?.targetAppId,
+        });
+      }
+
       case "condition":
         return await executeConditionNode(config as ConditionNodeConfig, this.context);
 
@@ -690,6 +702,7 @@ export class OrchestrationEngine {
       ai_extraction: "AI Extraction",
       ai_task: "AI Task",
       knowledge_search: "Knowledge Search",
+      code_insight: "Code Insight",
       condition: "Condition",
       switch: "Switch / Router",
       human_approval: "Human Approval",

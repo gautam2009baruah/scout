@@ -107,6 +107,7 @@ export type NodeType =
   | "ai_extraction"
   | "ai_task"
   | "knowledge_search"
+  | "code_insight"
   | "condition"
   | "switch"
   | "human_approval"
@@ -141,6 +142,7 @@ export type NodeConfig =
   | AIExtractionNodeConfig
   | AITaskNodeConfig
   | KnowledgeSearchNodeConfig
+  | CodeInsightNodeConfig
   | ConditionNodeConfig
   | SwitchNodeConfig
   | HumanApprovalNodeConfig
@@ -245,6 +247,13 @@ export type KnowledgeSearchNodeConfig = {
   query: string; // interpolated template, e.g. "{{trigger.input.userMessage}}"
   topK?: number; // default 5
   outputVariable: string; // default "knowledgeSearch"
+};
+
+export type CodeInsightNodeConfig = {
+  type: "code_insight";
+  sourceIds: string[];
+  input: string;
+  outputVariable: string;
 };
 
 export type ConditionOperator =
