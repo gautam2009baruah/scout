@@ -42,7 +42,6 @@ export function CodebaseScanner({ targetApps }: { targetApps: App[] }) {
   const [agentFolders, setAgentFolders] = useState<string[]>([]);
   const [agentFolderInput, setAgentFolderInput] = useState("");
   const [scoutUrl, setScoutUrl] = useState("");
-  const [approvedRoots, setApprovedRoots] = useState<string[]>([]);
   const [canConfigureDirect, setCanConfigureDirect] = useState(false);
   const [downloads, setDownloads] = useState<Record<string, boolean>>({});
   const [index, setIndex] = useState<IndexInfo | null>(null);
@@ -98,7 +97,6 @@ export function CodebaseScanner({ targetApps }: { targetApps: App[] }) {
     if (signal?.aborted) return;
     setIndex(data.index);
     setJob(data.job);
-    setApprovedRoots(data.approvedRoots);
     setCanConfigureDirect(data.canConfigureDirect);
     setDownloads(data.agentDownloads);
     if (loadSettings) {
@@ -561,31 +559,17 @@ export function CodebaseScanner({ targetApps }: { targetApps: App[] }) {
         {method === "agent" && <p className="mt-4 text-sm text-amber-800">This method is temporarily unavailable while per-codebase scanning is being updated.</p>}
         {method === "direct" && <section className="mt-4 rounded-lg border border-blue-200 bg-blue-50/30 p-4" aria-labelledby="direct-heading">
           <h3 id="direct-heading" className="font-semibold text-slate-900">Direct folder / network-share setup</h3>
-          <p className="mt-1 text-sm text-slate-600">Enter absolute paths as seen by the machine running <code>jobs:codebase</code>, not paths on your browser computer. The same worker reads local disks and mounted network shares. No complete source files are uploaded or saved in Scout; chunks and embeddings are saved.</p>
+          <p className="mt-1 text-sm text-slate-600">Enter a name and a folder or network share path that Scout can access, then click Scan.</p>
           <label htmlFor="direct-name" className="mt-4 block text-sm font-semibold text-slate-700">Codebase name <span aria-hidden="true">*</span></label>
           <input id="direct-name" className={`${inputClass} mt-1`} value={directName} maxLength={255} disabled={busy || !canConfigureDirect || loadingIndex || !targetAppId}
             onChange={(event) => setDirectName(event.target.value)} placeholder="Enter a unique name for this codebase" />
-          <label htmlFor="direct-folder" className="mt-4 block text-sm font-semibold">Worker-accessible folder path</label>
+          <label htmlFor="direct-folder" className="mt-4 block text-sm font-semibold">Folder or network share path</label>
           <div className="mt-1 flex gap-2">
             <input id="direct-folder" className={inputClass} value={shareInput} disabled={busy || !canConfigureDirect || loadingIndex || !targetAppId} onChange={(event) => setShareInput(event.target.value)} placeholder="C:\Projects\Orders or \\fileserver\code\Orders" />
             <button type="button" className="rounded-lg bg-blue-700 px-4 py-2 text-sm font-semibold text-white hover:bg-blue-800 disabled:opacity-50"
               disabled={busy || !canConfigureDirect || !targetAppId || loadingIndex || Boolean(activeJob)} onClick={() => void startDirectScan()}>{busy ? "Working..." : "Scan"}</button>
           </div>
-          <div className="mt-4 rounded border border-slate-200 bg-white p-3 text-sm text-slate-700">
-            <strong>Server-approved roots</strong>
-            {approvedRoots.length ? <ul className="mt-1 list-inside list-disc">{approvedRoots.map((root) => <li className="break-all" key={root}>{root}</li>)}</ul> : <p className="mt-1 text-amber-800">No roots configured. A server administrator must set CODEBASE_SCANNER_SHARE_ROOTS for this company before direct scanning is available.</p>}
-            <p className="mt-2">Company admins can scan folders inside these roots. This page cannot expand server filesystem permissions. Scout web and worker processes must see these paths and have read permission; mount or authenticate network shares using their operating-system service accounts.</p>
-            {!canConfigureDirect && <p className="mt-2 text-amber-800">Ask a company administrator to scan a new direct folder. You can rescan direct codebases already listed for this app.</p>}
-          </div>
-          <details className="mt-3 text-sm text-slate-700"><summary className="cursor-pointer font-semibold">First-time worker and network-share help</summary>
-            <ol className="mt-2 list-inside list-decimal space-y-1">
-              <li>On the Scout server, apply migrations and configure the app&apos;s embedding provider in AI Configuration.</li>
-              <li>Allowlist company-specific parent folders in CODEBASE_SCANNER_SHARE_ROOTS. Restart the web app and worker after changing it.</li>
-              <li>Run <code>npm run jobs:codebase</code> as a persistent service with read access to the selected folders.</li>
-              <li>Enter a codebase name and folder path, then click Scan. The path is saved with the codebase after a successful scan. You may close the page once the scan is queued.</li>
-            </ol>
-            <p className="mt-2">No share password is stored by this page. The local-agent method for folders not visible to Scout is currently unavailable.</p>
-          </details>
+          {targetAppId && !loadingIndex && !canConfigureDirect && <p className="mt-3 text-sm text-amber-800">Ask a company administrator to scan a new direct folder. You can rescan direct codebases already listed for this app.</p>}
         </section>}
 
         {method === "agent" && <section className="mt-4 rounded-lg border border-violet-200 bg-violet-50/30 p-4" aria-labelledby="agent-heading">
