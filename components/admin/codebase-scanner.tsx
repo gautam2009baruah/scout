@@ -1,10 +1,11 @@
 "use client";
 
 import { useCallback, useEffect, useRef, useState } from "react";
-import { FolderOpen, HelpCircle, RefreshCw, Trash2, X } from "lucide-react";
+import { FolderOpen, HelpCircle, Loader2, RefreshCw, Trash2, X } from "lucide-react";
 import { isEligibleCodeDirectory, isEligibleCodePath, MAX_FILE_BYTES, MAX_FILES, MAX_TOTAL_BYTES, MAX_UPLOAD_BATCH_BYTES } from "@/lib/codebase/files";
 import type { ScanMethod, ScanSettings } from "@/lib/codebase/settings";
 import { ModalCloseButton } from "./modal-close-button";
+import { useToast } from "./toast";
 
 type App = { id: string; name: string };
 type DirectoryHandle = {
@@ -25,6 +26,7 @@ type IndexInfo = {
 };
 type Answer = { answer: string; sources: Array<{ source: string; path: string; startLine: number; endLine: number }> };
 type ScanJob = { id: string; method: ScanMethod; status: "uploading" | "queued" | "scanning" | "completed" | "failed" | "cancelled"; uploadedFiles: number; processedFiles: number; chunkCount: number; errorMessage: string | null };
+type UploadProgress = { phase: "preparing" | "queueing" | "cleaning" } | { phase: "uploading"; completed: number; total: number };
 
 const methods = [
   { id: "upload", title: "Browser upload" },
@@ -33,6 +35,7 @@ const methods = [
 ] as const;
 
 export function CodebaseScanner({ targetApps }: { targetApps: App[] }) {
+  const { showToast } = useToast();
   const [targetAppId, setTargetAppId] = useState("");
   const [folders, setFolders] = useState<Folder[]>([]);
   const [codebaseName, setCodebaseName] = useState("");
@@ -49,6 +52,7 @@ export function CodebaseScanner({ targetApps }: { targetApps: App[] }) {
   const [job, setJob] = useState<ScanJob | null>(null);
   const [loadingIndex, setLoadingIndex] = useState(false);
   const [busy, setBusy] = useState(false);
+  const [uploadProgress, setUploadProgress] = useState<UploadProgress | null>(null);
   const [uploadHelpOpen, setUploadHelpOpen] = useState(false);
   const [scanHelpOpen, setScanHelpOpen] = useState(false);
   const [error, setError] = useState("");
@@ -227,6 +231,7 @@ export function CodebaseScanner({ targetApps }: { targetApps: App[] }) {
     if (!confirmed && index?.folders.some((item) => item.name.toLowerCase() === sourceName.toLowerCase()) &&
         !window.confirm(`Rescan "${sourceName}"? Its existing index will be replaced when the scan succeeds.`)) return;
     setBusy(true);
+    setUploadProgress({ phase: "preparing" });
     let jobId = "";
     let queued = false;
     try {
@@ -264,6 +269,7 @@ export function CodebaseScanner({ targetApps }: { targetApps: App[] }) {
       const created = await action({ action: "create", targetAppId, name: sourceName, folderName: folder.name });
       jobId = created.jobId;
       await refreshStatus();
+      setUploadProgress({ phase: "uploading", completed: 0, total: files.length });
       let offset = 0;
       while (offset < files.length) {
         const batch: typeof files = [];
@@ -282,8 +288,9 @@ export function CodebaseScanner({ targetApps }: { targetApps: App[] }) {
         const response = await fetch("/api/admin/codebase-scanner/upload", { method: "POST", body: form });
         const data = await response.json();
         if (!response.ok) throw new Error(data.message || "Upload failed.");
-        setMessage(`Uploaded ${offset} of ${files.length} files.`);
+        setUploadProgress({ phase: "uploading", completed: offset, total: files.length });
       }
+      setUploadProgress({ phase: "queueing" });
       await action({ action: "queue", targetAppId, jobId });
       queued = true;
       setFolders([]);
@@ -294,6 +301,7 @@ export function CodebaseScanner({ targetApps }: { targetApps: App[] }) {
     } catch (cause) {
       let message = cause instanceof Error ? cause.message : "Scan failed.";
       if (jobId && !queued) {
+        setUploadProgress({ phase: "cleaning" });
         try {
           const response = await fetch("/api/admin/codebase-scanner", {
             method: "POST", headers: { "Content-Type": "application/json" },
@@ -307,6 +315,7 @@ export function CodebaseScanner({ targetApps }: { targetApps: App[] }) {
       }
       setError(message);
     } finally {
+      setUploadProgress(null);
       setBusy(false);
     }
   }
@@ -342,7 +351,7 @@ export function CodebaseScanner({ targetApps }: { targetApps: App[] }) {
       const data = await response.json();
       if (!response.ok) throw new Error(data.message || "Unable to delete codebase.");
       setAnswer(null);
-      setMessage(`Deleted "${folder.name}".`);
+      showToast(`Deleted "${folder.name}".`, "success");
       await refreshStatus();
     } catch (cause) {
       setError(cause instanceof Error ? cause.message : "Unable to delete codebase.");
@@ -553,6 +562,16 @@ export function CodebaseScanner({ targetApps }: { targetApps: App[] }) {
             value={codebaseName} onChange={(event) => setCodebaseName(event.target.value)} disabled={busy || loadingIndex || !targetAppId}
             placeholder="Enter a unique name for this codebase" />
           {scanControls}
+          {uploadProgress && <div role="status" className="mt-3 text-sm text-slate-700">
+            <div className="flex items-center gap-2">
+              <Loader2 className="h-4 w-4 animate-spin text-blue-700" aria-hidden="true" />
+              <span>{uploadProgress.phase === "preparing" ? "Preparing files for upload..."
+                : uploadProgress.phase === "uploading" ? `Uploading files: ${uploadProgress.completed.toLocaleString()} of ${uploadProgress.total.toLocaleString()} received.`
+                : uploadProgress.phase === "queueing" ? "Upload complete. Queueing scan..."
+                : "Cleaning up the incomplete upload..."}</span>
+            </div>
+            {uploadProgress.phase === "uploading" && <progress aria-label="Files uploaded" value={uploadProgress.completed} max={uploadProgress.total} className="mt-2 h-2 w-full accent-blue-700" />}
+          </div>}
         </section>}
         </div>
         {activeJob && <button type="button" className="mt-4 text-sm text-red-700 underline" disabled={busy} onClick={cancelScan}>Cancel scan</button>}

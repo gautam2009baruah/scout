@@ -128,6 +128,8 @@ codebase name, select one folder and click Scan. Selection alone does not
 upload files. Chrome and Edge on HTTPS or localhost use a directory picker;
 other browsers may show an "Upload" confirmation that only grants local access.
 Supported files are uploaded in batches; keep the page open until upload finishes.
+Upload progress counts files received in completed batches, and a loading
+indicator remains visible while each batch is being sent.
 
 The saved list appears below all scanning tabs and shows the friendly name,
 selected folder name, scan method, file count and last scan. Browsers do not disclose the
