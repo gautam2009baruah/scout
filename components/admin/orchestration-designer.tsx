@@ -152,7 +152,13 @@ const CustomNode = ({ data, id }: { data: any; id: string }) => {
   const config = NODE_CONFIGS.find((n) => n.type === data.nodeType);
   const branchHandles = BRANCH_HANDLES[data.nodeType as string];
   const branchLabels = BRANCH_HANDLE_LABELS[data.nodeType as string];
-  const switchRoutes = data.nodeType === "switch"
+  const switchRoutes = data.nodeType === "code_insight" && data.config?.investigation?.enabled
+    ? [
+        { id: "needs_data", label: "NEEDS DATA", color: "#4f46e5" },
+        { id: "finished", label: "FINISHED", color: "#16a34a" },
+        { id: "needs_review", label: "NEEDS REVIEW", color: "#d97706" },
+      ]
+    : data.nodeType === "switch"
     ? [
         ...(Array.isArray(data.config?.routes) ? data.config.routes : []).map((route: any) => ({
           id: String(route.id),
@@ -165,7 +171,7 @@ const CustomNode = ({ data, id }: { data: any; id: string }) => {
   const switchRouteIds = switchRoutes?.map((route) => route.id).join("|") || "";
 
   useEffect(() => {
-    if (data.nodeType !== "switch") return;
+    if (data.nodeType !== "switch" && data.nodeType !== "code_insight") return;
     const frame = window.requestAnimationFrame(() => updateNodeInternals(id));
     return () => window.cancelAnimationFrame(frame);
   }, [data.nodeType, id, switchRouteIds, updateNodeInternals]);

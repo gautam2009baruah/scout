@@ -17,6 +17,7 @@ import type {
   NodeExecutionStatus,
   ApprovalStatus,
   SwitchNodeConfig,
+  TriggerNodeConfig,
 } from "@/shared/orchestrationTypes";
 import type { AdminSession } from "@/lib/admin/auth";
 import { assertTargetAppScope } from "@/lib/orchestrations/request-scope";
@@ -30,6 +31,7 @@ import { getSchedulerService } from "./scheduler-service";
 import { buildHttpApiTriggerConfig } from "./http-trigger/config";
 import { normalizeShortName } from "./http-trigger/endpoint-resolution";
 import { findUnreachableNodes } from "./graph-reachability";
+import { getInvestigationLoops } from "./investigation-graph";
 
 // ============================================================================
 // Orchestrations
@@ -395,6 +397,12 @@ export async function publishOrchestration(
   const connections = await getConnections(id);
 
   // Validate orchestration before publishing
+  const investigationLoops = getInvestigationLoops(nodes, connections);
+  const firstTrigger = nodes.find((node) => node.nodeType === "trigger");
+  if (investigationLoops.length &&
+      !["email", "schedule", "http_api"].includes((firstTrigger?.config as TriggerNodeConfig | undefined)?.triggerType || "")) {
+    throw new Error("Cannot publish: Code Insight investigation loops require an automated trigger.");
+  }
   const triggerNodes = nodes.filter(n => n.nodeType === "trigger");
   if (triggerNodes.length === 0) {
     throw new Error("Cannot publish: Orchestration must have at least one trigger node");

@@ -158,6 +158,30 @@ Rescan after releases and verify citations and suggested fixes. The issue text
 and selected code excerpts are sent to the configured AI providers. Image
 attachments are not analyzed by this node.
 
+For an automated email, schedule or HTTP-triggered investigation, enable
+**Investigate with database data** on Code Insight. Interactive client-player
+investigations are not supported. Connect its **Needs data** output to a Database node, that node
+to an API Call node, and the API node back to the same Code Insight node.
+Connect **Finished** and **Needs review** to their respective next steps.
+Choose an active schema on the Database node and set its request-variable path
+to `codeInsight.dataRequest` (or the configured Code Insight output name).
+Configure the API node normally to execute the generated query and save its
+response; set Code Insight's API result path to that response, for example
+`apiResult.parsedJson`. Paths are relative to the connected API node's output.
+Use separate, non-reserved variables for Code Insight, Database and the API result.
+The Database node receives the targeted request, not the full email.
+
+Code Insight can request more data until the configured limit, then routes to
+Needs review if it still needs data. Missing inputs, an unavailable index or
+schema, invalid AI responses, API errors and missing result paths fail the
+execution explicitly. The existing Triggers Monitoring execution detail shows
+the repeated node steps and investigation-round numbers. The selected API
+results and exposed schema are sent to the configured AI provider. Configure
+the database API with appropriate read-only, tenant-scoped permissions. A run's
+request/result history is limited to 100,000 serialized characters; exceeding
+the limit fails the execution. Investigation state is held in memory during the
+run; it does not resume automatically after a process restart.
+
 For **Direct folder / network share**, a company administrator enters a unique
 codebase name and one absolute folder path, then clicks Scan. The Scout web
 process and scan worker must both be able to access the path. The path is not

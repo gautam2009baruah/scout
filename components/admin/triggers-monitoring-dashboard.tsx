@@ -96,6 +96,17 @@ type NodeStep = {
   errorMessage: string | null;
 };
 
+function getInvestigationRound(step: NodeStep): number | null {
+  if (step.nodeType !== "code_insight" || !step.output) return null;
+  for (const value of Object.values(step.output)) {
+    if (value && typeof value === "object" && "investigationRound" in value &&
+        typeof value.investigationRound === "number") {
+      return value.investigationRound;
+    }
+  }
+  return null;
+}
+
 type ExecutionDetail = {
   id: string;
   executionId: string | null;
@@ -788,6 +799,7 @@ export function TriggersMonitoringDashboard({
                             const view = stepView[step.id] ?? "json";
                             const hasOutput = step.output && Object.keys(step.output).length > 0;
                             const isStepOpen = !!expandedSteps[step.id];
+                            const investigationRound = getInvestigationRound(step);
                             return (
                               <div
                                 key={step.id}
@@ -815,6 +827,9 @@ export function TriggersMonitoringDashboard({
                                       {step.nodeLabel}
                                     </span>
                                     <span className="text-xs text-slate-500">{step.nodeType}</span>
+                                    {investigationRound !== null && (
+                                      <span className="text-xs font-medium text-indigo-700">Round {investigationRound}</span>
+                                    )}
                                   </div>
                                   <span
                                     className={`text-xs font-medium px-2 py-0.5 rounded ${

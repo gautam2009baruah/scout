@@ -32,7 +32,7 @@ import { executeWorkflowNode } from "./nodes/workflow-node";
 import { executeAIExtractionNode } from "./nodes/ai-extraction-node";
 import { executeAITaskNode } from "./nodes/ai-task-node";
 import { executeKnowledgeSearchNode } from "./nodes/knowledge-search-node";
-import { executeCodeInsightNode } from "./nodes/code-insight-node";
+import { executeCodeInsightNode, type InvestigationEvidence } from "./nodes/code-insight-node";
 import { executeConditionNode } from "./nodes/condition-node";
 import { executeSwitchNode } from "./nodes/switch-node";
 import { executeHumanApprovalNode, resumeAfterApproval } from "./nodes/human-approval-node";
@@ -60,12 +60,15 @@ import {
   getIncompatibilityReason,
   getAlternativeSuggestions,
 } from "./node-compatibility";
+import { getInvestigationLoops, type InvestigationLoop } from "./investigation-graph";
 
 export class OrchestrationEngine {
   private execution: OrchestrationExecution;
   private nodes: Map<string, OrchestrationNode>;
   private connections: OrchestrationConnection[];
   private context: Record<string, unknown>;
+  private investigationLoops: InvestigationLoop[] = [];
+  private investigationStates = new Map<string, { history: InvestigationEvidence[]; pendingRequest: string | null }>();
 
   constructor(
     execution: OrchestrationExecution,
@@ -76,6 +79,13 @@ export class OrchestrationEngine {
     this.nodes = new Map(nodes.map((node) => [node.id, node]));
     this.connections = connections;
     this.context = execution.context;
+  }
+
+  private initializeInvestigations(): void {
+    this.investigationLoops = getInvestigationLoops(Array.from(this.nodes.values()), this.connections);
+    if (this.investigationLoops.length && !["email", "schedule", "http_api"].includes(this.getTriggerType() || "")) {
+      throw new Error("Code Insight investigation loops require an automated trigger.");
+    }
   }
 
   /**
@@ -101,6 +111,7 @@ export class OrchestrationEngine {
     };
   }> {
     try {
+      this.initializeInvestigations();
       // Authoritatively (re-)establish which company/target app this
       // execution belongs to, sourced fresh from the orchestration row —
       // never trusted from whatever the triggering caller put in
@@ -337,6 +348,22 @@ export class OrchestrationEngine {
         Object.assign(this.context, result.output);
       }
 
+      const completedLoop = this.investigationLoops.find((loop) => loop.apiId === node.id);
+      if (completedLoop) {
+        if (result.output?.apiCallFailed === true) {
+          throw new Error(typeof result.output.error === "string" ? result.output.error : "The investigation API call failed.");
+        }
+        const state = this.investigationStates.get(completedLoop.insightId);
+        if (!state?.pendingRequest) throw new Error("The investigation API ran without a pending data request.");
+        const freshValue = resolveVariablePath(completedLoop.resultVariablePath, result.output || {});
+        if (freshValue === undefined) throw new Error(`The API result does not contain ${completedLoop.resultVariablePath}.`);
+        const value = resolveVariablePath(completedLoop.resultVariablePath, this.context);
+        const history = [...state.history, { dataRequest: state.pendingRequest, result: value }];
+        if (JSON.stringify(history).length > 100_000) throw new Error("Investigation data is too large. Narrow the API results.");
+        state.history = history;
+        state.pendingRequest = null;
+      }
+
       // Record successful execution
       await this.updateNodeExecution(
         nodeExecutionId,
@@ -493,10 +520,30 @@ export class OrchestrationEngine {
 
       case "code_insight": {
         const orchestration = await getOrchestrationById(this.execution.orchestrationId);
-        return await executeCodeInsightNode(config as CodeInsightNodeConfig, this.context, {
+        const insightConfig = config as CodeInsightNodeConfig;
+        const loop = this.investigationLoops.find((item) => item.insightId === node.id);
+        let state = this.investigationStates.get(node.id);
+        if (loop && !state) {
+          state = { history: [], pendingRequest: null };
+          this.investigationStates.set(node.id, state);
+        }
+        if (state?.pendingRequest) throw new Error("The investigation returned before the API provided a result.");
+        const result = await executeCodeInsightNode(insightConfig, this.context, {
           companyId: orchestration?.companyId,
           targetAppId: orchestration?.targetAppId,
+          ...(loop && state ? { investigation: { schemaId: loop.schemaId, history: state.history, maxRequests: loop.maxRequests } } : {}),
         });
+        if (loop && state && result.success && result.outputHandle === "needs_data") {
+          const output = result.output?.[insightConfig.outputVariable];
+          const dataRequest = output && typeof output === "object" && "dataRequest" in output ? output.dataRequest : null;
+          if (typeof dataRequest !== "string" || !dataRequest.trim()) {
+            throw new Error("Code Insight did not provide a data request.");
+          }
+          state.pendingRequest = dataRequest;
+        } else if (loop && result.success) {
+          this.investigationStates.delete(node.id);
+        }
+        return result;
       }
 
       case "condition":
@@ -532,6 +579,7 @@ export class OrchestrationEngine {
           targetAppId: orchestration?.targetAppId,
           executionId: this.execution.id,
           nodeId: node.id,
+          investigationRequestOnly: this.investigationLoops.some((loop) => loop.databaseId === node.id),
         });
       }
 
@@ -914,6 +962,7 @@ export class OrchestrationEngine {
     error?: string;
   }> {
     try {
+      this.initializeInvestigations();
       // Get the approval record
       const approvals = await getApprovals({
         executionId: this.execution.id,
@@ -1004,6 +1053,7 @@ export class OrchestrationEngine {
     };
   }> {
     try {
+      this.initializeInvestigations();
       const clarification = await getClarificationById(input.clarificationId);
       if (!clarification) {
         throw new Error(`Clarification ${input.clarificationId} not found`);

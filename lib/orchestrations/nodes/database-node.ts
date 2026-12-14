@@ -8,6 +8,7 @@ type DatabaseNodeRuntimeOptions = {
   targetAppId?: string | null;
   executionId?: string;
   nodeId?: string;
+  investigationRequestOnly?: boolean;
 };
 
 type DatabaseSchemaRow = {
@@ -143,6 +144,7 @@ async function assessDatabaseRequestReadiness(input: {
   additionalContext: unknown;
   schemaSummary: string;
   customInstructions: string;
+  strict?: boolean;
 }): Promise<DatabaseReadinessAssessment> {
   const systemPrompt = [
     "You are a schema-aware database request planner.",
@@ -180,6 +182,18 @@ async function assessDatabaseRequestReadiness(input: {
       .map((value) => value.trim())
     : [];
 
+  if (input.strict && typeof parsed?.ready !== "boolean") {
+    throw new Error("Database request assessment returned an invalid response.");
+  }
+  if (input.strict && parsed?.ready === false) {
+    return {
+      ready: false,
+      confidence,
+      question,
+      missingInformation,
+      reason: normalizeText(parsed.reason),
+    };
+  }
   if (parsed?.ready === false && confidence >= 0.65 && question) {
     return {
       ready: false,
@@ -198,7 +212,7 @@ async function assessDatabaseRequestReadiness(input: {
   };
 }
 
-function parseJsonObject(raw: string): Record<string, unknown> | null {
+export function parseJsonObject(raw: string): Record<string, unknown> | null {
   const fencedJson = raw.match(/```(?:json)?\s*([\s\S]*?)```/i);
   const cleaned = (fencedJson ? fencedJson[1] : raw).trim();
   if (!cleaned) return null;
@@ -390,7 +404,7 @@ function buildFallbackSelectQuery(input: {
   return `SELECT ${projectedColumns} FROM ${selected.tableName}${whereSql} LIMIT ${input.maxRows}`;
 }
 
-async function getActiveSchemaById(input: {
+export async function getActiveSchemaById(input: {
   schemaId: string;
   companyId: string;
   targetAppId?: string | null;
@@ -525,18 +539,25 @@ export async function executeDatabaseNode(
     const additionalContextPath = normalizeText(config.additionalContextVariablePath);
     const outputVariable = normalizeText(config.outputVariable) || "databaseQuery";
 
-    const originalUserRequest = firstNonEmptyString([
-      resolveVariablePath(userRequestPath, context),
-      resolveVariablePath("trigger.input.userMessage", context),
-      resolveVariablePath("trigger.input.message", context),
-      resolveVariablePath("message", context),
-      resolveVariablePath("query", context),
-    ]);
-    const latestUserMessage = firstNonEmptyString([
+    const requestValue = resolveVariablePath(userRequestPath, context);
+    const originalUserRequest = runtimeOptions.investigationRequestOnly
+      ? firstNonEmptyString([requestValue])
+      : firstNonEmptyString([
+        requestValue,
+        resolveVariablePath("trigger.input.userMessage", context),
+        resolveVariablePath("trigger.input.message", context),
+        resolveVariablePath("message", context),
+        resolveVariablePath("query", context),
+      ]);
+    if (runtimeOptions.investigationRequestOnly && !originalUserRequest) {
+      throw new Error("The Code Insight data request is missing.");
+    }
+    const latestUserMessage = runtimeOptions.investigationRequestOnly ? "" : firstNonEmptyString([
       resolveVariablePath("latestUserMessage", context),
       resolveVariablePath("_chatbot.latestUserMessage", context),
     ]);
-    const priorClarifications = resolveVariablePath("_chatbot.databaseClarifications", context);
+    const priorClarifications = runtimeOptions.investigationRequestOnly
+      ? undefined : resolveVariablePath("_chatbot.databaseClarifications", context);
     const clarificationMessages = Array.isArray(priorClarifications)
       ? priorClarifications
         .filter((value): value is string => typeof value === "string" && value.trim().length > 0)
@@ -554,8 +575,8 @@ export async function executeDatabaseNode(
       ...clarificationMessages.map((value, index) => `Clarification ${index + 1}: ${value}`),
     ].join("\n");
 
-    const extractedInput = resolveVariablePath(extractedPath, context);
-    const additionalContext = additionalContextPath
+    const extractedInput = runtimeOptions.investigationRequestOnly ? undefined : resolveVariablePath(extractedPath, context);
+    const additionalContext = !runtimeOptions.investigationRequestOnly && additionalContextPath
       ? resolveVariablePath(additionalContextPath, context)
       : undefined;
 
@@ -570,6 +591,7 @@ export async function executeDatabaseNode(
       additionalContext,
       schemaSummary,
       customInstructions: normalizeText(config.customInstructions),
+      strict: runtimeOptions.investigationRequestOnly,
     });
 
     if (!readiness.ready) {
@@ -640,6 +662,9 @@ export async function executeDatabaseNode(
     let generatedSql = parsed.sql;
 
     if (!generatedSql) {
+      if (runtimeOptions.investigationRequestOnly) {
+        throw new Error("Database SQL generation returned an empty query.");
+      }
       generatedSql = buildFallbackSelectQuery({
         schema: schemaRow.schema_json,
         extractedInput,

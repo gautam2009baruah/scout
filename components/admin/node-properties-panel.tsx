@@ -522,6 +522,20 @@ export function NodePropertiesPanel({ node, nodes = [], edges = [], orchestratio
       if (!/^[a-zA-Z_][a-zA-Z0-9_]*$/.test(output) || ["__proto__", "prototype", "constructor"].includes(output)) {
         return { valid: false, error: "Output variable must be a name using letters, numbers, and underscores." };
       }
+      if (localConfig.investigation?.enabled) {
+        const path = String(localConfig.investigation.resultVariablePath || "").trim();
+        if (!/^[a-zA-Z_][a-zA-Z0-9_]*(?:\.[a-zA-Z_][a-zA-Z0-9_]*)*$/.test(path) ||
+            path.split(".").some((part: string) => ["__proto__", "prototype", "constructor"].includes(part))) {
+          return { valid: false, error: "Enter a valid API result variable path." };
+        }
+        const maxRequests = Number(localConfig.investigation.maxRequests);
+        if (!Number.isInteger(maxRequests) || maxRequests < 1 || maxRequests > 20) {
+          return { valid: false, error: "Maximum data requests must be between 1 and 20." };
+        }
+      } else if (edges.some((edge) => edge.source === node.id &&
+        ["needs_data", "finished", "needs_review"].includes(edge.sourceHandle || ""))) {
+        return { valid: false, error: "Remove investigation connections before disabling investigation mode." };
+      }
     }
 
     if (nodeType === "database") {
@@ -4352,6 +4366,11 @@ type CodeInsightSettings = {
   sourceIds?: string[];
   input?: string;
   outputVariable?: string;
+  investigation?: {
+    enabled: boolean;
+    resultVariablePath: string;
+    maxRequests: number;
+  };
 };
 
 function CodeInsightConfig({ config, updateConfig, targetAppId }: {
@@ -4407,6 +4426,7 @@ function CodeInsightConfig({ config, updateConfig, targetAppId }: {
         <CollapsibleHelp title="How to use this node">
           <p>Choose scanned codebases and provide the issue text from the email or an earlier node. Code Insight searches their saved indexes and returns an answer with source references. Verify the findings before acting.</p>
           <p>The configured AI providers receive the issue and relevant code excerpts.</p>
+          <p>Investigation mode also sends the selected API result and exposed database schema to the AI provider. It runs with automated triggers.</p>
           <p>Image attachments are not analyzed. Rescan codebases after a release to update the index.</p>
         </CollapsibleHelp>
       </div>
@@ -4431,6 +4451,42 @@ function CodeInsightConfig({ config, updateConfig, targetAppId }: {
           <input id="code-insight-output" className="w-full rounded-lg border border-slate-300 px-3 py-2 text-sm"
             value={config.outputVariable ?? ""} onChange={(event) => updateConfig({ outputVariable: event.target.value })} />
           <p className="mt-1 text-xs text-slate-500">Use <code>{`{{${output}.answer}}`}</code> and <code>{`{{${output}.sources}}`}</code> in later nodes.</p>
+        </div>
+        <div className="border-t border-blue-200 pt-3">
+          <label className="flex items-center gap-2 text-sm font-semibold text-slate-700">
+            <input type="checkbox" checked={config.investigation?.enabled === true}
+              onChange={(event) => updateConfig({
+                investigation: {
+                  enabled: event.target.checked,
+                  resultVariablePath: config.investigation?.resultVariablePath ?? "apiResult.parsedJson",
+                  maxRequests: config.investigation?.maxRequests ?? 5,
+                },
+              })} />
+            Investigate with database data
+          </label>
+          {config.investigation?.enabled && (
+            <div className="mt-3 space-y-3">
+              <p className="text-xs text-slate-600">
+                Connect Needs data to Database, Database to API Call, and API Call back to this node.
+                Connect Finished and Needs review to their next steps.
+                In Database, set the request variable to <code>{`${output}.dataRequest`}</code>.
+                The Database node&apos;s selected schema is used to plan data requests.
+              </p>
+              <div>
+                <label className="mb-1 block text-sm font-semibold text-slate-700" htmlFor="code-insight-result">API result variable path *</label>
+                <input id="code-insight-result" className="w-full rounded-lg border border-slate-300 px-3 py-2 font-mono text-sm"
+                  value={config.investigation.resultVariablePath}
+                  onChange={(event) => updateConfig({ investigation: { ...config.investigation, resultVariablePath: event.target.value } })} />
+                <p className="mt-1 text-xs text-slate-500">Path to the data saved by the connected API node, for example apiResult.parsedJson.</p>
+              </div>
+              <div>
+                <label className="mb-1 block text-sm font-semibold text-slate-700" htmlFor="code-insight-limit">Maximum data requests *</label>
+                <input id="code-insight-limit" type="number" min={1} max={20} className="w-full rounded-lg border border-slate-300 px-3 py-2 text-sm"
+                  value={config.investigation.maxRequests}
+                  onChange={(event) => updateConfig({ investigation: { ...config.investigation, maxRequests: Number(event.target.value) } })} />
+              </div>
+            </div>
+          )}
         </div>
       </div>
     </div>

@@ -254,6 +254,11 @@ export type CodeInsightNodeConfig = {
   sourceIds: string[];
   input: string;
   outputVariable: string;
+  investigation?: {
+    enabled: boolean;
+    resultVariablePath: string;
+    maxRequests: number;
+  };
 };
 
 export type ConditionOperator =
