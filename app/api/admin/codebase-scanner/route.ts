@@ -31,7 +31,7 @@ export async function GET(request: Request) {
                 i.embedding_provider AS "embeddingProvider", i.embedding_model AS "embeddingModel", i.scanned_at AS "scannedAt",
                 (
                   SELECT jsonb_agg(jsonb_build_object(
-                    'id', source.id, 'name', source.name, 'folderName', source.folder_name,
+                    'id', source.id, 'name', source.name, 'folderName', source.folder_name, 'method', source.method,
                     'fileCount', source.file_count, 'chunkCount', source.chunk_count, 'scannedAt', source.scanned_at
                   ) ORDER BY lower(source.name), source.id)
                   FROM codebase_sources source WHERE source.target_app_id = i.target_app_id

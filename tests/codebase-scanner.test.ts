@@ -1,5 +1,7 @@
 import assert from "node:assert/strict";
 import path from "node:path";
+import { mkdtemp, mkdir, writeFile, rm } from "node:fs/promises";
+import { tmpdir } from "node:os";
 import test from "node:test";
 import { Pool } from "pg";
 import type { AdminSession } from "../lib/admin/auth";
@@ -8,6 +10,7 @@ import { isWithin, processScanJob, validateVector } from "../lib/codebase/scanne
 import { getScanSettings, saveScanSettings, parseScanSettings, normalizeScoutUrl } from "../lib/codebase/settings";
 import { parseAgentBatch } from "../lib/codebase/agent-protocol";
 import { deleteCodebase } from "../lib/codebase/jobs";
+import { readCodeFolder } from "../lib/codebase/source-reader";
 
 test("only supported paths outside hidden, generated and secret locations are indexed", () => {
   for (const path of ["src/orders.ts", "api/handler.py", "docs/guide.md"]) assert.equal(isEligibleCodePath(path), true, path);
@@ -35,6 +38,25 @@ test("chunks preserve line numbers and split long lines without losing content",
 
 test("empty content produces no searchable chunks", () => {
   assert.deepEqual(chunkCode("app", "empty.ts", "\n  \n"), []);
+});
+
+test("folder scanner accepts a 5 MB source file and rejects one byte more", async () => {
+  const root = await mkdtemp(path.join(tmpdir(), "scout-codebase-size-"));
+  try {
+    const accepted = path.join(root, "accepted");
+    const rejected = path.join(root, "rejected");
+    await mkdir(accepted);
+    await mkdir(rejected);
+    await writeFile(path.join(accepted, "large.ts"), Buffer.alloc(5 * 1024 * 1024, 97));
+    await writeFile(path.join(rejected, "large.ts"), Buffer.alloc(5 * 1024 * 1024 + 1, 97));
+    const files = [];
+    for await (const file of readCodeFolder(accepted)) files.push(file);
+    assert.equal(files.length, 1);
+    assert.equal(files[0].data.byteLength, 5 * 1024 * 1024);
+    await assert.rejects(async () => { for await (const file of readCodeFolder(rejected)) void file; }, /5 MB limit/);
+  } finally {
+    await rm(root, { recursive: true, force: true });
+  }
 });
 
 test("invalid or zero embeddings are rejected instead of indexed", () => {
@@ -89,6 +111,9 @@ test("rescanning replaces only the named codebase and rejects mixed embedding co
   assert.deepEqual(deleted[0].values, ["app", "orders-source"]);
   assert.equal(operations.some(({ sql }) => sql.startsWith("DELETE FROM codebase_indexes")), false);
   assert.ok(operations.some(({ sql }) => sql.startsWith("INSERT INTO codebase_chunks")));
+  const source = operations.find(({ sql }) => sql.includes("INSERT INTO codebase_sources"));
+  assert.equal(source?.values[5], "upload");
+  assert.match(source?.sql ?? "", /method = EXCLUDED\.method/);
 
   operations.length = 0;
   mismatchedModel = true;

@@ -221,12 +221,12 @@ export async function processScanJob(job: ScanJob) {
         if (otherSources.rowCount) throw new Error("The embedding configuration changed. Delete the other indexed codebases before scanning with the new configuration.");
       }
       const source = await client.query<{ id: string }>(
-        `INSERT INTO codebase_sources (target_app_id, name, folder_name, file_count, chunk_count)
-         VALUES ($1,$2,$3,$4,$5)
+        `INSERT INTO codebase_sources (target_app_id, name, folder_name, file_count, chunk_count, method)
+         VALUES ($1,$2,$3,$4,$5,$6)
          ON CONFLICT (target_app_id, lower(name)) DO UPDATE SET name = EXCLUDED.name, folder_name = EXCLUDED.folder_name,
-           file_count = EXCLUDED.file_count, chunk_count = EXCLUDED.chunk_count, scanned_at = now()
+           file_count = EXCLUDED.file_count, chunk_count = EXCLUDED.chunk_count, method = EXCLUDED.method, scanned_at = now()
          RETURNING id`,
-        [job.target_app_id, job.source_label, job.folder_name, fileCount, chunkCount]
+        [job.target_app_id, job.source_label, job.folder_name, fileCount, chunkCount, job.method]
       );
       await client.query("DELETE FROM codebase_chunks WHERE target_app_id = $1 AND source_id = $2", [job.target_app_id, source.rows[0].id]);
       await client.query(

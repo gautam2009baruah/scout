@@ -1,8 +1,8 @@
 export const MAX_FILES = 50000;
 export const MAX_TOTAL_BYTES = 512 * 1024 * 1024;
-export const MAX_FILE_BYTES = 1024 * 1024;
+export const MAX_FILE_BYTES = 5 * 1024 * 1024;
 export const MAX_CHUNKS = 250000;
-export const MAX_UPLOAD_BATCH_BYTES = 4 * 1024 * 1024;
+export const MAX_UPLOAD_BATCH_BYTES = 5 * 1024 * 1024;
 
 const excludedDirectories = new Set([
   ".git", ".svn", ".hg", "node_modules", "vendor", "dist", "build", ".next",

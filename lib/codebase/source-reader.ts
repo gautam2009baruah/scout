@@ -20,9 +20,9 @@ export async function* readCodeFolder(folder: string) {
       if (entry.isDirectory()) {
         if (isEligibleCodePath(`${filePath}/placeholder.ts`)) yield* visit(child, filePath);
       } else if (entry.isFile() && isEligibleCodePath(filePath)) {
-        if ((await stat(child)).size > MAX_FILE_BYTES) throw new Error(`File exceeds the 1 MB limit: ${sourceName}/${filePath}`);
+        if ((await stat(child)).size > MAX_FILE_BYTES) throw new Error(`File exceeds the 5 MB limit: ${sourceName}/${filePath}`);
         const data = await readFile(child);
-        if (data.length > MAX_FILE_BYTES) throw new Error(`File exceeds the 1 MB limit: ${sourceName}/${filePath}`);
+        if (data.length > MAX_FILE_BYTES) throw new Error(`File exceeds the 5 MB limit: ${sourceName}/${filePath}`);
         found = true;
         yield { sourceName, filePath, data };
       }

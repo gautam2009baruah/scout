@@ -130,7 +130,7 @@ other browsers may show an "Upload" confirmation that only grants local access.
 Supported files are uploaded in batches; keep the page open until upload finishes.
 
 The saved list appears below all scanning tabs and shows the friendly name,
-selected folder name, file count and last scan. Browsers do not disclose the
+selected folder name, scan method, file count and last scan. Browsers do not disclose the
 full local path. To rescan,
 click the row's rescan icon and select the original folder again; uploading
 starts after selection. Scanning under an existing name also replaces that
@@ -150,7 +150,9 @@ Codebase indexes, chunks, scan jobs and scan settings are scoped by
 removes the redundant company columns from existing installations without
 discarding scan data. **Migration 086 deletes all previous codebase indexes,
 chunks and scan jobs**, as they lack reliable individual folder identities.
-Scanner settings are retained. Back up any data you need before migrating.
+Scanner settings are retained. Migration 087 records the scan method for each
+codebase; existing post-086 entries are browser uploads. Back up any data you
+need before migrating.
 Stop the web app and codebase worker, run migrations, then restart both with
 the updated code.
 
@@ -220,7 +222,7 @@ The worker processes queued browser scans and continues after the page is closed
 If the worker stops, another worker can resume a stale job after 30 minutes;
 an interrupted upload must be cancelled and started again.
 
-Each scan is limited to 50,000 supported files, 512 MB of source text, 1 MB per file
+Each scan is limited to 50,000 supported files, 512 MB of source text, 5 MB per file
 and 250,000 chunks. Local uploads and intermediate chunks are temporarily
 stored in PostgreSQL and removed when the job completes, fails or is
 cancelled. Codebases for one target app must use the same embedding provider,
@@ -228,6 +230,9 @@ model and dimensions. If that configuration changes, delete the other indexed
 codebases before scanning with the new configuration, then add them again. The page's
 question feature is a bounded retrieval test, not a complete autonomous
 investigation or an orchestration node.
+
+Browser upload requests can be up to 6 MiB including multipart overhead. Any
+reverse proxy in front of Scout must allow requests of at least that size.
 
 ## Backend Hook Shape
 

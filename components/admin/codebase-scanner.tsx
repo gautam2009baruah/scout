@@ -13,7 +13,7 @@ type DirectoryHandle = {
   values(): AsyncIterableIterator<DirectoryHandle | FileSystemFileHandle>;
 };
 type Folder = { name: string } & ({ files: File[]; handle?: never } | { handle: DirectoryHandle; files?: never });
-type ScannedFolder = { id: string; name: string; folderName: string; fileCount: number; chunkCount: number; scannedAt: string };
+type ScannedFolder = { id: string; name: string; folderName: string; method: ScanMethod; fileCount: number; chunkCount: number; scannedAt: string };
 type IndexInfo = {
   sources: string[];
   folders: ScannedFolder[];
@@ -50,6 +50,7 @@ export function CodebaseScanner({ targetApps }: { targetApps: App[] }) {
   const [loadingIndex, setLoadingIndex] = useState(false);
   const [busy, setBusy] = useState(false);
   const [uploadHelpOpen, setUploadHelpOpen] = useState(false);
+  const [scanHelpOpen, setScanHelpOpen] = useState(false);
   const [error, setError] = useState("");
   const [message, setMessage] = useState("");
   const [question, setQuestion] = useState("");
@@ -58,6 +59,7 @@ export function CodebaseScanner({ targetApps }: { targetApps: App[] }) {
   const folderInput = useRef<HTMLInputElement>(null);
   const rescanSelection = useRef<ScannedFolder | null>(null);
   const uploadHelpButton = useRef<HTMLButtonElement>(null);
+  const scanHelpButton = useRef<HTMLButtonElement>(null);
   const deleteButton = useRef<HTMLButtonElement | null>(null);
   const cancelDeleteButton = useRef<HTMLButtonElement>(null);
   const activeJob = job && ["uploading", "queued", "scanning"].includes(job.status);
@@ -107,6 +109,7 @@ export function CodebaseScanner({ targetApps }: { targetApps: App[] }) {
     setShareInput("");
     setAgentFolderInput("");
     setUploadHelpOpen(false);
+    setScanHelpOpen(false);
     setMessage("");
     setError("");
     if (!targetAppId) { setLoadingIndex(false); return; }
@@ -232,7 +235,7 @@ export function CodebaseScanner({ targetApps }: { targetApps: App[] }) {
       function addFile(file: File, sourceName: string, filePath: string) {
         totalBytes += file.size;
         if (files.length >= MAX_FILES || totalBytes > MAX_TOTAL_BYTES || file.size > MAX_FILE_BYTES) {
-          throw new Error("Selected files exceed the limits: 50,000 files, 512 MB total, and 1 MB per file.");
+          throw new Error("Selected files exceed the limits: 50,000 files, 512 MB total, and 5 MB per file.");
         }
         files.push({ file, sourceName, filePath });
       }
@@ -387,14 +390,24 @@ export function CodebaseScanner({ targetApps }: { targetApps: App[] }) {
       <button type="button" className="rounded-lg bg-blue-700 px-4 py-2 text-sm font-semibold text-white hover:bg-blue-800 disabled:opacity-50" onClick={() => void startScan()} disabled={busy || loadingIndex || Boolean(activeJob) || !targetAppId || method !== "upload"}>
         {busy ? "Working..." : method === "agent" ? "Generate scan configuration" : "Scan"}
       </button>
-      <details className="group">
-        <summary aria-label="Scan limits and exclusions" title="Scan limits and exclusions" className="inline-flex cursor-pointer list-none items-center justify-center rounded-lg border border-slate-300 bg-white p-2 text-slate-600 transition hover:bg-slate-50 [&::-webkit-details-marker]:hidden">
+      <div className="relative">
+        <button ref={scanHelpButton} type="button" aria-label="Scan limits and exclusions" title="Scan limits and exclusions"
+          aria-expanded={scanHelpOpen} aria-controls="scan-limits-help" onClick={() => setScanHelpOpen((current) => !current)}
+          onKeyDown={(event) => { if (event.key === "Escape") setScanHelpOpen(false); }}
+          className="inline-flex items-center justify-center rounded-lg border border-slate-300 bg-white p-2 text-slate-600 transition hover:bg-slate-50">
           <HelpCircle className="h-4 w-4" aria-hidden="true" />
-        </summary>
-        <div className="absolute bottom-full left-0 z-50 mb-2 w-[min(30rem,100%)] rounded-xl border border-slate-200 bg-white p-4 text-sm text-slate-700 shadow-2xl">
-          50,000 supported files, 512 MB source text, 1 MB per file and 250,000 chunks. Dependencies, generated directories, hidden files and common secret filenames are excluded, but review folders for secrets yourself.
-        </div>
-      </details>
+        </button>
+        {scanHelpOpen && <div id="scan-limits-help" role="region" aria-label="Scan limits and exclusions"
+          className="absolute right-0 top-full z-50 mt-2 max-h-[calc(100vh-2rem)] w-72 max-w-[calc(100vw-6rem)] overflow-y-auto rounded-xl border border-slate-200 bg-white p-4 text-sm text-slate-700 shadow-2xl sm:w-96"
+          onKeyDown={(event) => { if (event.key === "Escape") { setScanHelpOpen(false); scanHelpButton.current?.focus(); } }}>
+          <div className="flex items-start justify-between gap-3">
+            <h4 className="font-semibold text-slate-950">Scan limits and exclusions</h4>
+            <button type="button" className="rounded p-1 text-slate-500 hover:bg-slate-100" aria-label="Close scan limits help"
+              onClick={() => { setScanHelpOpen(false); scanHelpButton.current?.focus(); }}><X className="h-4 w-4" aria-hidden="true" /></button>
+          </div>
+          <p className="mt-3">50,000 supported files, 512 MB source text, 5 MB per file and 250,000 chunks. Dependencies, generated directories, hidden files and common secret filenames are excluded, but review folders for secrets yourself.</p>
+        </div>}
+      </div>
     </div>
   );
   return (
@@ -434,13 +447,15 @@ export function CodebaseScanner({ targetApps }: { targetApps: App[] }) {
             id={`scanner-tab-${option.id}`} aria-controls="scanner-tabpanel" aria-selected={method === option.id}
             tabIndex={method === option.id ? 0 : -1} disabled={busy || loadingIndex || !targetAppId}
             className={`rounded-t-lg border-b-2 px-4 py-2 text-sm font-semibold disabled:opacity-50 ${method === option.id ? "border-blue-600 text-blue-700" : "border-transparent text-slate-600 hover:bg-slate-50"}`}
-            onClick={() => { setMethod(option.id); setUploadHelpOpen(false); setMessage(""); setError(""); }}
+            onClick={() => { setMethod(option.id); setUploadHelpOpen(false); setScanHelpOpen(false); setMessage(""); setError(""); }}
             onKeyDown={(event) => {
               if (!["ArrowLeft", "ArrowRight", "Home", "End"].includes(event.key)) return;
               event.preventDefault();
               const next = event.key === "Home" ? 0 : event.key === "End" ? methods.length - 1
                 : (position + (event.key === "ArrowRight" ? 1 : -1) + methods.length) % methods.length;
               setMethod(methods[next].id);
+              setUploadHelpOpen(false);
+              setScanHelpOpen(false);
               document.getElementById(`scanner-tab-${methods[next].id}`)?.focus();
             }}>
             {option.title}
@@ -554,6 +569,7 @@ export function CodebaseScanner({ targetApps }: { targetApps: App[] }) {
                   <th scope="col" className="px-3 py-2 font-semibold">Sno</th>
                   <th scope="col" className="px-3 py-2 font-semibold">Codebase name</th>
                   <th scope="col" className="px-3 py-2 font-semibold">Folder</th>
+                  <th scope="col" className="px-3 py-2 font-semibold">Scan method</th>
                   <th scope="col" className="px-3 py-2 font-semibold">Files</th>
                   <th scope="col" className="px-3 py-2 font-semibold">Last scanned</th>
                   <th scope="col" className="px-3 py-2 font-semibold">Actions</th>
@@ -564,6 +580,7 @@ export function CodebaseScanner({ targetApps }: { targetApps: App[] }) {
                   <td className="px-3 py-2">{position + 1}</td>
                   <th scope="row" className="break-all px-3 py-2 font-medium text-slate-900">{folder.name}</th>
                   <td className="break-all px-3 py-2">{folder.folderName}</td>
+                  <td className="px-3 py-2">{methods.find((option) => option.id === folder.method)?.title ?? folder.method}</td>
                   <td className="px-3 py-2">{folder.fileCount.toLocaleString()}</td>
                   <td className="whitespace-nowrap px-3 py-2">{new Date(folder.scannedAt).toLocaleString()}</td>
                   <td className="whitespace-nowrap px-3 py-2">
